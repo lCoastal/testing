@@ -135,6 +135,11 @@ end
       function resolveDredgeWaypoint(zone)
     local preset=S.presets[zone]
     if not preset then return nil end
+    -- Volcanic Sands walking route starts at Museum, not the destination stone.
+    if zone=="Volcanic Sands" then
+        preset.waypoint="Museum"
+        return waypointIndex["Museum"] and "Museum" or nil
+    end
     if waypointIndex[preset.waypoint or ""] then return preset.waypoint end
     -- Verified by the 2026-11-20 route test: Windswept Beach
     -- successfully travelled inbound and outbound from Volcanic Sands.
