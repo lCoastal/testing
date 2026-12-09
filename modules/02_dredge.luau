@@ -522,20 +522,42 @@ end
     -- InvokeServer can yield indefinitely during lag, or when this
     -- particular server-side handler stops responding. Never hold the
     -- only Dredge polling worker hostage to one such request.
-    local finished,ok,canStart,status,step=false,false,nil,nil,nil
-    task.spawn(function()
-        ok,canStart,status,step=pcall(function()
-            return fn:InvokeServer(quest)
+    local call=S.dredgeQuestStatusCall
+    if not call then
+        if os.clock()<(S.dredgeQuestRetryAt or 0) then
+            return nil,"CanStartQuest retry cooldown"
+        end
+        call={finished=false,started=os.clock()}
+        S.dredgeQuestStatusCall=call
+        local spawned,spawnErr=pcall(task.spawn,function()
+            call.ok,call.canStart,call.status,call.step=pcall(function()
+                return fn:InvokeServer(quest)
+            end)
+            call.finished=true
         end)
-        finished=true
-    end)
+        if not spawned then
+            S.dredgeQuestStatusCall=nil
+            S.dredgeQuestRetryAt=os.clock()+30
+            return nil,tostring(spawnErr)
+        end
+    end
     local deadline=os.clock()+4
-    while valid(id) and not finished and os.clock()<deadline do
+    while valid(id) and not call.finished and os.clock()<deadline do
         task.wait(.05)
     end
     if not valid(id) then return nil,"Dredge stopped" end
-    if not finished then return nil,"CanStartQuest timed out after 4 seconds" end
-    if not ok then return nil,"CanStartQuest: "..tostring(canStart) end
+    if not call.finished then
+        return nil,"CanStartQuest still pending; duplicate suppressed"
+    end
+    if S.dredgeQuestStatusCall~=call then
+        return nil,"CanStartQuest response already consumed"
+    end
+    S.dredgeQuestStatusCall=nil
+    local canStart,status,step=call.canStart,call.status,call.step
+    if not call.ok then
+        S.dredgeQuestRetryAt=os.clock()+30
+        return nil,"CanStartQuest: "..tostring(canStart)
+    end
     if canStart==nil and status==nil and step==nil then
         return nil,"CanStartQuest returned no status"
     end
@@ -623,7 +645,11 @@ task.spawn(function()
             local ok,err=pcall(refreshDredgeServerQuest,current)
             if not ok then
                 S.dredgeQuestPollError=tostring(err)
+                S.dredgeNextServerPoll=os.clock()+30
                 S.diagEvent("QUEST_POLL_EXCEPTION",tostring(err))
+                pcall(function()
+                    outputWarning("dredge-memory", "[GALAXIS DREDGE] Lua MB:",gcinfo()/1024,"Quest request pending:",S.dredgeQuestStatusCall~=nil and not S.dredgeQuestStatusCall.finished)
+                end)
                 outputWarning("dredge-server-quest", "[GALAXIS DREDGE] Server quest poll:",err)
             end
             S.dredgePollCompletedAt=os.clock()
