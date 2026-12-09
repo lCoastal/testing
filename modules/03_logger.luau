@@ -167,7 +167,7 @@ function S.initializeMineralFile()
         if not ok then L.error=tostring(err) end
     end
 end
-S.initializeMineralFile()
+L.running=false -- Mineral logging disabled; preserve farming reward tracking.
 L.nextRotationAt=os.clock()+1800
 function S.switchToNewMineralLog()
     if not L.running then return false,"Logger stopped" end
