@@ -168,6 +168,7 @@ function S.initializeMineralFile()
     end
 end
 S.initializeMineralFile()
+L.nextRotationAt=os.clock()+1800
 function S.switchToNewMineralLog()
     if not L.running then return false,"Logger stopped" end
     if L.writing then return false,"Write in progress; try again" end
@@ -194,6 +195,7 @@ function S.switchToNewMineralLog()
     L.pan=0
     L.minerals=0
     L.error=nil
+    L.nextRotationAt=os.clock()+1800
     S.diagEvent("MINERAL_LOG_NEW_FILE",FILE)
     return true,FILE
 end
@@ -230,6 +232,13 @@ task.spawn(function()
             finishBatch()
         elseif #L.unsaved>0 then
             flush()
+        end
+        if L.running and not L.writing and os.clock()>=L.nextRotationAt then
+            local ok,err=S.switchToNewMineralLog()
+            if not ok then
+                L.nextRotationAt=os.clock()+30
+                outputWarning("mineral-rotation","[GALAXIS HUB LOGGER] Rotation failed:",err)
+            end
         end
     end
 end)
