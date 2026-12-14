@@ -63,6 +63,167 @@ end
         S.selling=false
     end)
 end
+
+-- Present Rain uses landed models in workspace.PresentRainLocal.
+-- Run on the EXISTING farm coroutine, never a competing movement loop.
+S.presentEnabled=true
+S.presentBusy=false
+S.presentRadius=150
+S.presentIgnored=setmetatable({}, {__mode="k"})
+S.presentNextScan=0
+
+function S.presentCycle(id)
+    if not valid(id) or not S.running or not S.dredge
+        or not S.presentEnabled or S.presentBusy
+        or S.treasureBusy or S.treasureDispatchBusy
+        or S.treasurePanCycleActive
+        or not workspace:GetAttribute("PresentRain") then
+        return false
+    end
+    if os.clock()<S.presentNextScan then return false end
+    S.presentNextScan=os.clock()+.35
+    local folder=workspace:FindFirstChild("PresentRainLocal")
+    if not folder then return false end
+
+    local function characterParts()
+        local c=P.Character
+        local h=c and c:FindFirstChildOfClass("Humanoid")
+        local rr=c and c:FindFirstChild("HumanoidRootPart")
+        if h and rr and h.Health>0 then return c,h,rr end
+    end
+    local function active()
+        return valid(id) and S.running and S.dredge and S.presentEnabled
+            and not S.treasureBusy and not S.treasureDispatchBusy
+            and workspace:GetAttribute("PresentRain") and folder.Parent==workspace
+    end
+    local function landed(model)
+        if not model:IsA("Model") then return false end
+        for _,obj in ipairs(model:GetDescendants()) do
+            if obj:IsA("PointLight") and math.abs(obj.Brightness-1.5)<.01
+                and math.abs(obj.Range-10)<.01
+                and obj.Color==Color3.fromRGB(255,214,120) then
+                return true
+            end
+        end
+        return false
+    end
+    local function clear(c,rr,pos)
+        -- Check a corridor, not just a point. Use physical collision geometry
+        -- and exclude the avatar and temporary present visuals.
+        local delta=pos-rr.Position
+        if math.abs(delta.Y)>12 then return false end
+        local flat=Vector3.new(delta.X,0,delta.Z)
+        if flat.Magnitude<.1 then return true end
+        local side=Vector3.new(-flat.Z,0,flat.X).Unit*.85
+        local params=RaycastParams.new()
+        params.FilterType=Enum.RaycastFilterType.Exclude
+        params.FilterDescendantsInstances={c,folder}
+        params.IgnoreWater=true
+        params.RespectCanCollide=true
+        for _,offset in ipairs({Vector3.zero,side,-side,Vector3.new(0,1.4,0)}) do
+            local from=rr.Position+offset
+            local to=pos+Vector3.new(0,1.5,0)+offset
+            if workspace:Raycast(from,to-from,params) then return false end
+        end
+        return true
+    end
+    local function nearest(c,rr)
+        local best,bestDist=nil,S.presentRadius
+        local now=os.clock()
+        for _,obj in ipairs(folder:GetChildren()) do
+            if (S.presentIgnored[obj] or 0)<=now and landed(obj) then
+                local pos=obj:GetPivot().Position
+                local dist=(pos-rr.Position).Magnitude
+                if dist<bestDist and clear(c,rr,pos) then
+                    best,bestDist=obj,dist
+                end
+            end
+        end
+        return best,bestDist
+    end
+    local c,h,rr=characterParts()
+    if not c then return false end
+    local target,dist=nearest(c,rr)
+    if not target then return false end
+    S.presentBusy=true
+    local oldWork=S.dredgeCurrentWork
+    local oldNext=S.dredgeNextWork
+    local removed=0
+    local ok,err=pcall(function()
+        local sessionStart=os.clock()
+        while target and active() and os.clock()-sessionStart<45 do
+            c,h,rr=characterParts()
+            if not c then break end
+            local originalCharacter=c
+            local started,lastProgress,best=os.clock(),os.clock(),math.huge
+            local nextMove=0
+            local nearSince=nil
+            S.dredgeCurrentWork="Collecting Present Rain boxes"
+            S.dredgeNextWork="Resume Dredge quest"
+            dredgeText(string.format("Present Rain | walking %.0f studs",dist))
+            S.diagEvent("PRESENT_WALK",string.format("%.1f studs",dist))
+            while target.Parent==folder and active() do
+                c,h,rr=characterParts()
+                if c~=originalCharacter or not rr then break end
+                local pos=target:GetPivot().Position
+                local distance=(rr.Position-pos).Magnitude
+                if not clear(c,rr,pos) then
+                    S.presentIgnored[target]=os.clock()+5
+                    break
+                end
+                local now=os.clock()
+                if distance<best-.35 then
+                    best=distance;lastProgress=now
+                end
+                if distance<=4 then
+                    nearSince=nearSince or now
+                    if now-nearSince>=2.5 then
+                        S.presentIgnored[target]=now+10
+                        break
+                    end
+                else
+                    nearSince=nil
+                end
+                if now-started>20 or now-lastProgress>5 then
+                    S.presentIgnored[target]=now+10
+                    break
+                end
+                if now>=nextMove then
+                    h:MoveTo(pos)
+                    nextMove=now+.3
+                end
+                task.wait(.1)
+            end
+            if not target.Parent then
+                removed+=1
+                S.diagEvent("PRESENT_REMOVED","Present disappeared during approach")
+            elseif target.Parent==folder and active() then
+                S.presentIgnored[target]=os.clock()+10
+            end
+            if not active() then break end
+            c,h,rr=characterParts()
+            if not c then break end
+            target,dist=nearest(c,rr)
+        end
+    end)
+    -- Cancel only our movement, never a newer worker's movement.
+    local _,currentHum,currentRoot=characterParts()
+    if currentHum and currentRoot and (S.token==id or not S.running) then
+        currentHum:MoveTo(currentRoot.Position)
+    end
+    S.presentBusy=false
+    S.presentNextScan=os.clock()+.25
+    if S.token==id then
+        S.dredgeCurrentWork=oldWork
+        S.dredgeNextWork=oldNext
+        if valid(id) and S.dredge then
+            dredgeText("Present Rain | resuming Dredge")
+        end
+    end
+    if not ok then S.diagEvent("PRESENT_ERROR",tostring(err)) end
+    return true
+end
+
 -- TURBO / DOUBLE SHAKE CLASSIC FARM: the older, reliable core.
 -- Deliberately no adaptive Pan delays, per-call position corrections,
 -- early movement, automatic tuning, or nested recovery state machine.
@@ -73,6 +234,10 @@ end
         -- Treasure owns movement / pan equipment.
         if S.treasureBusy or S.treasureDispatchBusy then
             if not pause(.15,id) then return end
+            continue
+        end
+        if S.presentCycle and S.presentCycle(id) then
+            if not valid(id) then return end
             continue
         end
         if S.dredge and not dredgeCycle(id) then
@@ -311,6 +476,9 @@ end
         if S.dredge and S.trackDredgeTaskCompletion then
             S.trackDredgeTaskCompletion(getQuest() or S.dredgeServerProgress)
         end
+        -- Nearby presents take priority at the completed-pan boundary.
+        if S.presentCycle then S.presentCycle(id) end
+        if not valid(id) then return end
         -- Run treasure routing only after the full pan cycle has completed.
         if S.treasureCycle then
             local ok,err=pcall(S.treasureCycle,id,r)
