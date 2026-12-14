@@ -251,6 +251,11 @@ end
             and S.treasureCanStart and S.treasureCanStart() then
             return "TREASURE_REQUESTED"
         end
+        -- Check again after Dredge travel; presents may have landed en route.
+        if S.presentCycle and S.presentCycle(id) then
+            if not valid(id) then return end
+            continue
+        end
         target=S.capacity() or target
         S.treasurePanCycleActive=true
         local cycleStart=os.clock()
