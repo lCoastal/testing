@@ -80,8 +80,13 @@
             -- A dedicated Treasure dispatcher may take over while this worker
             -- was suspended in a quest or movement function. Never issue
             -- concurrent pan/dig/movement requests during that handoff.
-            if S.treasureBusy or S.treasureDispatchBusy then
+            if S.treasureBusy or S.treasureDispatchBusy or S.presentBusy then
                 task.wait(.15)
+                continue
+            end
+            -- Also collect while waiting for quest state or a missing pan.
+            if S.presentCycle and S.presentCycle(id) then
+                if not valid(id) then break end
                 continue
             end
             -- During Dredge, wait for a CONFIRMED quest turn-in before
@@ -343,7 +348,7 @@ task.spawn(function()
         local hum=c and c:FindFirstChildOfClass("Humanoid")
         local r=root()
         local watching=S.running and S.dredgeWanted and S.dredge
-            and not S.treasureBusy and not S.treasureDredgePaused
+            and not S.treasureBusy and not S.treasureDredgePaused and not S.presentBusy
             and not S.dredgeRespawnPending
             and timedZone and isWalking and hum and hum.Health>0 and r
         local key=tostring(S.dredgeAt).."|"..tostring(S.dredgeCurrent)
@@ -399,6 +404,9 @@ bind(UIS.InputBegan,function(input,gameProcessed)
     if gameProcessed or UIS:GetFocusedTextBox() then return end
     if input.KeyCode==Enum.KeyCode.C then
         S.ToggleInterface()
+    elseif input.KeyCode==Enum.KeyCode.P then
+        S.presentEnabled=not S.presentEnabled
+        show("Present Rain priority: "..(S.presentEnabled and "ON" or "OFF"))
     elseif input.KeyCode==Enum.KeyCode.R and S.reforgeKeybindEnabled then
         S.reforgeNow()
     end
