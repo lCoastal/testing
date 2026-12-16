@@ -1,6 +1,8 @@
--- Hourly Present Delivery: owns the existing Dredge coroutine.
+-- Hourly Present Delivery: independent, opt-in travel worker.
 -- The game's own PresentRunClient handles delivering within 10 studs.
-S.deliveryEnabled=true
+S.deliveryEnabled=false
+S.deliveryStandalone=false
+S.deliveryUseWarpDevice=false
 S.deliveryBusy=false
 S.deliveryNextAttempt=0
 S.deliveryStartGate=0
@@ -11,19 +13,20 @@ local function ends() return tonumber(P:GetAttribute("PresentRunEndsAt")) or 0 e
 local function active() return ends()>now() end
 local function count() return tonumber(P:GetAttribute("PresentRunDelivered")) or 0 end
 local function permitted(id)
-    return valid(id) and S.running and S.dredge and S.deliveryEnabled
+    return valid(id) and S.deliveryStandalone and S.deliveryEnabled
+        and not S.running and not S.treasureStandalone
         and workspace:GetAttribute("Christmas")==true
         and not S.treasureBusy and not S.treasureDispatchBusy
 end
 local function status(s)
-    S.dredgeCurrentWork="Present Delivery | "..s
-    S.dredgeNextWork="Resume Dredge after delivery"
-    dredgeText(S.dredgeCurrentWork)
+    S.deliveryStatusText="Present Delivery | "..s
+    if S.deliveryStatusLabel then S.deliveryStatusLabel.Text=S.deliveryStatusText end
 end
 function S.deliveryDue()
-    if not S.deliveryEnabled or not S.running or not S.dredge
+    if not S.deliveryEnabled or S.running or S.treasureStandalone
+        or S.treasureBusy or S.treasureEnabled or S.dredgeRespawnPending
         or workspace:GetAttribute("Christmas")~=true
-        or S.dredgeRiskZone or P:GetAttribute("TombPhase")
+        or P:GetAttribute("TombPhase")
         or os.clock()<S.deliveryNextAttempt then return false end
     if active() then return true end
     if os.clock()<S.deliveryStartGate then return false end
@@ -58,7 +61,55 @@ local function santaPosition()
     end
     return best
 end
--- Walk and use the game's ordinary waypoint travel, no flight.
+-- Prefer waypoint travel. Device assist is optional and uses the existing
+-- FastTravel(from,to) call only; WarpRelic's signature is not known.
+local nextWarpAt=0
+local function deviceEquip(guard)
+    local c=P.Character
+    local h=c and c:FindFirstChildOfClass("Humanoid")
+    if not c or not h then return nil end
+    local previous=c:FindFirstChildWhichIsA("Tool")
+    local device=c:FindFirstChild("Warp Device")
+    if not device then
+        local custom=P:FindFirstChild("BackpackTwo")
+        local bag=P:FindFirstChildOfClass("Backpack")
+        device=(custom and custom:FindFirstChild("Warp Device",true))
+            or (bag and bag:FindFirstChild("Warp Device"))
+    end
+    if not device or not device:IsA("Tool") then return nil end
+    if device.Parent~=c then
+        local rem=RS:FindFirstChild("Remotes")
+        local custom=rem and rem:FindFirstChild("CustomBackpack")
+        local equip=custom and custom:FindFirstChild("EquipRemote")
+        if equip and equip:IsA("RemoteEvent") then
+            pcall(function() equip:FireServer(device) end)
+        end
+        local bag=P:FindFirstChildOfClass("Backpack")
+        if bag and device.Parent==bag then pcall(function() h:EquipTool(device) end) end
+        local deadline=os.clock()+1.8
+        repeat
+            if c:FindFirstChild("Warp Device") then break end
+            task.wait(.1)
+        until not guard() or os.clock()>=deadline
+    end
+    if guard() and c:FindFirstChild("Warp Device") then return c,previous end
+    return nil
+end
+local function restoreTool(c,previous)
+    if c~=P.Character then return end
+    local h=c and c:FindFirstChildOfClass("Humanoid")
+    if not h then return end
+    if previous and previous.Parent and previous.Name~="Warp Device" then
+        local rem=RS:FindFirstChild("Remotes")
+        local custom=rem and rem:FindFirstChild("CustomBackpack")
+        local equip=custom and custom:FindFirstChild("EquipRemote")
+        if equip and equip:IsA("RemoteEvent") then
+            pcall(function() equip:FireServer(previous) end)
+        end
+        local bag=P:FindFirstChildOfClass("Backpack")
+        if bag and previous.Parent==bag then pcall(function() h:EquipTool(previous) end) end
+    end
+end
 local function travel(pos,id,guard,description)
     local rr=root()
     if not rr or not guard() then return false,"Cancelled" end
@@ -74,8 +125,13 @@ local function travel(pos,id,guard,description)
         end
     end
     local from,to,best=nil,nil,direct-120
+    local nearest,nearestGap=nil,math.huge
+    local destination,destinationGap=nil,math.huge
     for _,a in ipairs(stones) do
         local first=(a.cf.Position-rr.Position).Magnitude
+        local final=(a.cf.Position-pos).Magnitude
+        if first<nearestGap then nearest,nearestGap=a,first end
+        if final<destinationGap then destination,destinationGap=a,final end
         for _,b in ipairs(stones) do
             if a.obj~=b.obj then
                 local cost=first+(b.cf.Position-pos).Magnitude
@@ -83,34 +139,54 @@ local function travel(pos,id,guard,description)
             end
         end
     end
-    if from and to and guard() then
+    local function warp(a,b)
+        if not guard() or os.clock()<nextWarpAt then return false,"Warp cooldown" end
+        local rem=RS:FindFirstChild("Remotes")
+        local misc=rem and rem:FindFirstChild("Misc")
+        local remote=misc and misc:FindFirstChild("FastTravel")
+        if not remote or not remote:IsA("RemoteEvent") then return false,"FastTravel unavailable" end
+        status("warp "..a.name.." -> "..b.name)
+        S.diagEvent("PRESENT_RUN_WARP",a.name.." -> "..b.name)
+        nextWarpAt=os.clock()+12
+        local sent,err=pcall(function() remote:FireServer(a.obj,b.obj) end)
+        if not sent then return false,tostring(err) end
+        local deadline=os.clock()+8
+        repeat
+            rr=root()
+            if rr and (rr.Position-b.cf.Position).Magnitude<=65 then
+                task.wait(.5)
+                return true
+            end
+            task.wait(.15)
+        until not guard() or os.clock()>=deadline
+        S.diagEvent("PRESENT_RUN_WARP_UNCONFIRMED",b.name)
+        return false,"Warp not confirmed"
+    end
+    local attempted=false
+    -- A nearby stone needs no approach. Prefer this even if walking is blocked.
+    if nearest and destination and nearest.obj~=destination.obj and nearestGap<=52
+        and direct-destinationGap>=120 and os.clock()>=nextWarpAt then
+        attempted=true
+        warp(nearest,destination)
+    elseif S.deliveryUseWarpDevice and nearest and destination
+        and nearest.obj~=destination.obj and direct-destinationGap>=120
+        and os.clock()>=nextWarpAt then
+        status("equipping Warp Device")
+        local c,previous=deviceEquip(guard)
+        if c then
+            attempted=true
+            S.diagEvent("PRESENT_RUN_DEVICE","Equipped; trying ordinary waypoint command")
+            local ok,err=pcall(function() warp(nearest,destination) end)
+            if valid(id) then restoreTool(c,previous) end
+            if not ok then S.diagEvent("PRESENT_RUN_DEVICE_ERROR",tostring(err)) end
+        end
+    end
+    if not attempted and from and to and guard() and os.clock()>=nextWarpAt then
         status("walking to "..from.name.." stone")
         local approach=walkRoute(from.cf,id,1200,true,guard)
         rr=root()
         if approach and rr and guard() and (rr.Position-from.cf.Position).Magnitude<=52 then
-            local rem=RS:FindFirstChild("Remotes")
-            local misc=rem and rem:FindFirstChild("Misc")
-            local remote=misc and misc:FindFirstChild("FastTravel")
-            if remote and remote:IsA("RemoteEvent") then
-                status("warp "..from.name.." -> "..to.name)
-                S.diagEvent("PRESENT_RUN_WARP",from.name.." -> "..to.name)
-                local sent=pcall(function() remote:FireServer(from.obj,to.obj) end)
-                if sent then
-                    local deadline=os.clock()+9
-                    repeat
-                        task.wait(.15)
-                        rr=root()
-                    until not guard() or not rr
-                        or (rr.Position-to.cf.Position).Magnitude<=65 or os.clock()>=deadline
-                    if not guard() then return false,"Cancelled" end
-                    if rr and (rr.Position-to.cf.Position).Magnitude<=65 then
-                        task.wait(.7)
-                    else
-                        S.diagEvent("PRESENT_RUN_WARP_UNCONFIRMED",to.name)
-                        return false,"Warp not confirmed"
-                    end
-                end
-            end
+            warp(from,to)
         end
     end
     if not guard() then return false,"Cancelled" end
@@ -130,8 +206,12 @@ local function startRun(id)
     if not rr then return false,"Character unavailable" end
     if not santa or (rr.Position-santa).Magnitude>100 then
         status("travelling to North Pole")
-        local ok,why=goWaypoint("North Pole",id)
-        if S.token==id then S.dredgeAt=nil;S.dredgeResumeZone=nil end
+        local folder=S.waypointFolder()
+        local stone=folder and folder:FindFirstChild("North Pole")
+        local cf=stone and S.getWaypointCF(stone)
+        local destination=santa or (cf and cf.Position)
+        if not destination then return false,"North Pole waypoint not found" end
+        local ok,why=travel(destination,id,guard,"North Pole")
         if not ok then return false,"North Pole: "..tostring(why) end
         local deadline=os.clock()+8
         repeat
@@ -222,7 +302,7 @@ local function perform(id)
         else
             failures+=1
             S.diagEvent("PRESENT_RUN_TARGET_FAILED",name.." | "..tostring(why or ok))
-            if failures>=2 then return false,"Could not reach/confirm "..name,25 end
+            if failures>=2 then return false,"Could not reach/confirm "..name,5 end
             task.wait(.6)
         end
     end
@@ -230,41 +310,102 @@ local function perform(id)
     S.diagEvent("PRESENT_RUN_FINISHED","Last confirmed deliveries="..lastCount)
     return true,"Run ended | last confirmed deliveries: "..lastCount,3
 end
-function S.deliveryCycle(id)
-    if not valid(id) or S.deliveryBusy or S.presentBusy or S.treasureBusy
-        or S.treasureDispatchBusy or S.treasurePanCycleActive
-        or not S.deliveryDue() then return false end
+-- A delivery run uses its own token while all other automation is idle.
+-- Never change Dredge flags, quest data, mining positions or Treasure settings.
+local function deliveryCycle()
+    if S.deliveryBusy or not S.deliveryDue() then return end
+    S.deliveryStandalone=true
     S.deliveryBusy=true
-    S.presentBusy=true -- blocks concurrent treasure handoff
-    local oldWork,oldNext=S.dredgeCurrentWork,S.dredgeNextWork
+    S.token+=1
+    local id=S.token
     local ok,success,reason,delay=pcall(perform,id)
     stopWalk(id)
     S.deliveryBusy=false
-    S.presentBusy=false
-    S.deliveryNextAttempt=os.clock()+(ok and (delay or 25) or 60)
-    if S.token==id and valid(id) and S.dredge then
-        S.dredgeAt=nil;S.dredgeResumeZone=nil
-        S.dredgeWarped={};S.dredgeTravelFailed={}
-        S.dredgeTravelRetryAt=nil;S.dredgeReadyAt=0
-        S.dredgeCurrentWork=oldWork;S.dredgeNextWork=oldNext
-        local detail=ok and tostring(reason) or tostring(success)
+    S.deliveryStandalone=false
+    S.deliveryNextAttempt=os.clock()+(ok and (delay or 8) or 15)
+    local detail=ok and tostring(reason) or tostring(success)
+    if S.alive then
         S.diagEvent(ok and success and "PRESENT_RUN_DONE" or "PRESENT_RUN_RETRY",detail)
-        dredgeText("Present Delivery | "..detail.." | resuming Dredge")
+        status(detail)
     end
-    return true
 end
--- Reuse every existing Present Rain checkpoint.
-local collectBoxes=S.presentCycle
-S.presentCycle=function(id)
-    if S.deliveryCycle(id) then return true end
-    return collectBoxes and collectBoxes(id) or false
+
+-- Dedicated tab, not a Dredge checkpoint or a Dredge toggle.
+local christmasPage=page()
+local tabIndex=#TAB_NAMES+1
+TAB_NAMES[tabIndex]="XMAS"
+TAB_PAGES[tabIndex]=christmasPage
+tabButtons[tabIndex]=button("XMAS",0,36,45,32,Body)
+bind(tabButtons[tabIndex].MouseButton1Click,function() openTab(tabIndex) end)
+local title=label("CHRISTMAS / PRESENT DELIVERY",14,12,312,30,13,FG)
+relocate(title,christmasPage,14,12)
+S.deliveryToggle=button("AUTO DELIVERY: OFF",14,50,312,40,christmasPage)
+S.deliveryDeviceToggle=button("USE WARP DEVICE: OFF",14,98,312,36,christmasPage)
+S.deliveryStatusLabel=label("OFF | Independent from Dredge",14,145,312,110,12,FG)
+S.deliveryStatusLabel.TextWrapped=true
+S.deliveryStatusLabel.TextYAlignment=Enum.TextYAlignment.Top
+relocate(S.deliveryStatusLabel,christmasPage,14,145)
+local help=label("Turn off Dredge, Auto Farm and Auto Dig Maps to run deliveries. Uses waypoint travel and walks the final leg. Warp Device assist is optional and may consume a device.",14,268,312,108,11,MUTED)
+help.TextWrapped=true
+help.TextYAlignment=Enum.TextYAlignment.Top
+relocate(help,christmasPage,14,268)
+local function refreshButtons()
+    S.deliveryToggle.Text="AUTO DELIVERY: "..(S.deliveryEnabled and "ON" or "OFF")
+    S.deliveryToggle.BackgroundColor3=S.deliveryEnabled and Color3.fromRGB(49,83,62) or PANEL
+    S.deliveryDeviceToggle.Text="USE WARP DEVICE: "..(S.deliveryUseWarpDevice and "ON" or "OFF")
+    S.deliveryDeviceToggle.BackgroundColor3=S.deliveryUseWarpDevice and Color3.fromRGB(49,83,62) or PANEL
 end
+local function toggle()
+    S.deliveryEnabled=not S.deliveryEnabled
+    refreshButtons()
+    if S.deliveryEnabled then
+        S.deliveryNextAttempt=0
+        status("ON | checking availability")
+    else
+        status("OFF | stopping at next movement check")
+    end
+    S.diagEvent("PRESENT_RUN_TOGGLE",tostring(S.deliveryEnabled))
+end
+bind(S.deliveryToggle.MouseButton1Click,toggle)
+bind(S.deliveryDeviceToggle.MouseButton1Click,function()
+    S.deliveryUseWarpDevice=not S.deliveryUseWarpDevice
+    refreshButtons()
+end)
 bind(UIS.InputBegan,function(input,processed)
     if processed or UIS:GetFocusedTextBox() then return end
-    if input.KeyCode==Enum.KeyCode.O then
-        S.deliveryEnabled=not S.deliveryEnabled
-        show("Auto Present Delivery: "..(S.deliveryEnabled and "ON" or "OFF"))
-        S.diagEvent("PRESENT_RUN_TOGGLE",tostring(S.deliveryEnabled))
+    if input.KeyCode==Enum.KeyCode.O then toggle() end
+end)
+refreshButtons()
+openTab(1)
+task.spawn(function()
+    while S.alive do
+        task.wait(.5)
+        if not S.deliveryEnabled then
+            if not S.deliveryBusy then status("OFF | independent from Dredge") end
+        elseif S.running or S.treasureStandalone or S.treasureBusy or S.treasureEnabled or S.dredgeRespawnPending then
+            status("ON | waiting for other automation to be OFF")
+        elseif workspace:GetAttribute("Christmas")~=true then
+            status("ON | Christmas event unavailable")
+        elseif P:GetAttribute("TombPhase") then
+            status("ON | exit the tomb first")
+        elseif S.deliveryDue() then
+            deliveryCycle()
+        elseif active() then
+            status(string.format("Retry in %ds | %d delivered | %ds left",
+                math.max(0,math.ceil(S.deliveryNextAttempt-os.clock())),count(),math.max(0,math.ceil(ends()-now()))))
+        else
+            local ready=tonumber(P:GetAttribute("PresentRunReadyAt"))
+            local waitFor=math.max(0,(ready or now())-now(),
+                S.deliveryStartGate-os.clock(),S.deliveryNextAttempt-os.clock())
+            if pendingStart and not pendingStart.done then
+                status("Waiting for start response")
+            elseif ready then
+                status(string.format("ON | next check in %02d:%02d",
+                    math.floor(waitFor/60),math.floor(waitFor%60)))
+            else
+                status("ON | waiting for readiness data")
+            end
+        end
     end
 end)
-print("[GALAXIS PRESENT DELIVERY] Loaded | Auto Dredge priority ON | O toggles")
+print("[GALAXIS PRESENT DELIVERY] Independent XMAS tab | OFF by default | O toggles")
