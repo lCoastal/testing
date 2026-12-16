@@ -671,7 +671,7 @@ task.spawn(function()
     local nextAttempt=0
     while S.alive do
         task.wait(.45)
-        if S.running and not S.abyssFlareBusy then
+        if S.running and not S.abyssFlareBusy and not S.deliveryWarpBusy then
             local held=panTool()
             if held then
                 S.panWatchLastTool=held.tool
