@@ -372,7 +372,7 @@ function S.timing(key)
     return (S.turbo and TURBO[key]) or CFG[key]
 end
 
-      function valid(id) return S.alive and S.token==id and (S.running or S.treasureStandalone==true) end
+      function valid(id) return S.alive and S.token==id and (S.running or S.treasureStandalone==true or S.deliveryStandalone==true) end
       function bind(sig,fn) local c=sig:Connect(fn);S.links[#S.links+1]=c;return c end
       function root() local c=P.Character;return c and c:FindFirstChild("HumanoidRootPart") end
       function panTool()
@@ -671,7 +671,7 @@ task.spawn(function()
     local nextAttempt=0
     while S.alive do
         task.wait(.45)
-        if S.running and not S.abyssFlareBusy and not S.deliveryWarpBusy then
+        if S.running and not S.abyssFlareBusy then
             local held=panTool()
             if held then
                 S.panWatchLastTool=held.tool
