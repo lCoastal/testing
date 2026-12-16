@@ -805,7 +805,13 @@ local function timedDredgeFlight(target,id)
     return true
 end
 
-      function walkRoute(cf,id,maxDistance,checkpoint)
+      function walkRoute(cf,id,maxDistance,checkpoint,guard)
+    -- Optional route cancellation for timed Present Delivery targets.
+    local sessionValid=valid
+    local function valid(token)
+        return sessionValid(token) and (not guard or guard())
+    end
+    if not valid(id) then return false,"Walk cancelled" end
     local r=root()
     local character=P.Character
     local hum=character and character:FindFirstChildOfClass("Humanoid")
