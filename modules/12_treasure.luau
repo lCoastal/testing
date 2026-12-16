@@ -680,6 +680,7 @@ end
 -- without relying on the 0.6-second background request update.
 S.treasureCanStart=function()
     return S.treasureEnabled and not S.treasureBusy and not S.presentBusy
+        and not (S.deliveryDue and S.deliveryDue())
         and os.clock()>=(S.treasureNextTryAt or 0)
         and #tReadyMaps()>=S.treasureMinMaps
 end
@@ -687,6 +688,7 @@ end
 -- One entry point works for the active farm worker and independent travel.
 S.treasureCycle=function(id,r)
     if not S.treasureEnabled or S.treasureBusy or S.presentBusy or not valid(id) then return end
+    if S.deliveryDue and S.deliveryDue() then return end
     -- Also protect the post-pan hook in farming(): finishing a pan is
     -- NOT the same as finishing a Dredge quest.
     if S.running and S.dredge and not S.treasureDredgeQuestReady then
