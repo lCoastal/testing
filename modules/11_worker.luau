@@ -1,6 +1,10 @@
 -- Galaxis module: 11_worker.luau
 -- Loaded by beta.luau into the shared Galaxis environment.
       function startWorker(asDredge)
+    if S.deliveryStandalone then
+        show("Stop Auto Present Delivery first; its route is active")
+        return
+    end
     if S.treasureBusy or S.treasureStandalone then
         show("Treasure route is active; finish or stop it first")
         return
