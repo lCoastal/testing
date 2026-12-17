@@ -989,6 +989,15 @@ end
         if not avatar then return false end
         local before=(avatar.Position-cf.Position).Magnitude
         if before<=1.5 then return true end
+        -- Dredge may only CFrame-hop between its nearby DIG/WATER points.
+        -- After a Present Rain detour, let dredgeCycle route back to the
+        -- deposit instead of snapping across the map to a stale saved point.
+        if S.dredge and before>45 then
+            S.diagEvent("DREDGE_FARM_TELEPORT_BLOCKED",string.format(
+                "refused %.1f-stud snap to saved farm point in %s",
+                before,tostring(S.dredgeAt or S.activeZone)))
+            return false
+        end
         local ok=pcall(function() avatar.CFrame=cf end)
         if not ok or not pause(S.timing("teleport"),id) then return false end
         avatar=root()
@@ -2407,7 +2416,9 @@ end
     end
     if not zoneChanged then
         local rr=root()
-        if not rr or (rr.Position-resolvedDig.Position).Magnitude>165 then
+        -- Present Rain collection can move the avatar up to its pickup radius.
+        -- Treat any meaningful displacement as a route recovery, not a farm TP.
+        if not rr or (rr.Position-resolvedDig.Position).Magnitude>45 then
             zoneChanged=true
             S.diagEvent("DREDGE_RESUME_RELOCATED",tostring(targetZone)..
                 " | no longer at saved deposit; navigating again")
