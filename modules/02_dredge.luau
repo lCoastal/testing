@@ -2340,6 +2340,22 @@ end
         end
         S.dredgeLastNoPlanText=nil
         local choice=plan.stops[1]
+        -- Firefly Stone is a special high-luck target: always use the
+        -- requested 100,000 MaximumLuck cap when it is the only active
+        -- objective in this selected deposit.
+        local hasFirefly,otherActive=false,false
+        for _,objective in ipairs(choice.group or {}) do
+            if (need[objective.m] or 0)>0 then
+                if objective.m=="Firefly Stone" then
+                    hasFirefly=true
+                else
+                    otherActive=true
+                end
+            end
+        end
+        if hasFirefly and not otherActive then
+            choice.cap=100000
+        end
         -- Unlock the cap only when the active mineral set changes or
         -- objectives are completed. This permits NONE -> 100 in the same
         -- zone without reintroducing cap changes every few pans.
