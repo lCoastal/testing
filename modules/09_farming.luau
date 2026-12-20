@@ -495,13 +495,15 @@ end
         local shakeElapsed=os.clock()-shakeStart
         local collectAvg=timing.collectCount>0 and
             timing.collectTotal/timing.collectCount or 0
-        S.diagEvent("CYCLE_DONE",string.format(
+        local timingReport=string.format(
             "cycle=%d total=%.3fs digMove=%.3fs collect=%d calls avg=%.0fms max=%.0fms sum=%.3fs collectReplicationWait=%.3fs waterMove=%.3fs pan=%d attempts rpc=%.3fs retryWait=%.3fs shake=%.3fs shakeWait=%.3fs deliberateWait=%.3fs",
             S.cycles,total,timing.digMove,timing.collectCount,
             collectAvg*1000,timing.collectMax*1000,timing.collectTotal,
             timing.collectReplicationWait,timing.waterMove,timing.panAttempts,
             timing.panTotal,timing.panRetryWait,shakeElapsed,
-            timing.shakeWait,timing.deliberateWait))
+            timing.shakeWait,timing.deliberateWait)
+        -- diagEvent is intentionally disabled in core, so emit this directly.
+        print("[GALAXIS FARM TIMING] "..timingReport)
         -- Treasure-only mode runs a SINGLE complete pan, then hands control
         -- back to the independent map-hunt loop to inspect newly earned maps.
         if S.treasureStandalone and not S.running then
