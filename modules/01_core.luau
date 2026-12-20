@@ -10,7 +10,8 @@
 -- Requires an executor with file APIs. Never toggles shovel activation.
 -- Close button stops loops, disconnects listeners, flushes pending log entries.
 
-      P = game:GetService("Players").LocalPlayer
+      local Players = game:GetService("Players")
+      P = Players.LocalPlayer or Players.PlayerAdded:Wait()
       UIS = game:GetService("UserInputService")
       RS = game:GetService("ReplicatedStorage")
       HttpService = game:GetService("HttpService")
@@ -55,7 +56,7 @@ if type(readfile)=="function" and fileExists(ACTIVE_LOG_POINTER) then
         if saved:match("^[%w_%-%.]+%.txt$") and #saved<=120 then FILE=saved end
     end
 end
-      CFG={dig=.025,shake=.028,shakeGap=.008,teleport=.06,panRetry=.035,rewardGap=.3,logGap=.5,timeout=3,panTimeout=12,collectTimeout=6,digStall=2.8,recoveryDelay=.25,maxDig=600,maxShake=180}
+      CFG={dig=.025,shake=.028,shakeGap=.008,teleport=.06,panRetry=.035,rewardGap=.12,logGap=.5,timeout=3,panTimeout=12,collectTimeout=6,digStall=2.8,recoveryDelay=.25,maxDig=600,maxShake=180}
 -- Turbo timings are optional; regular timings remain available for comparison.
       TURBO={dig=.012,shake=.015,shakeGap=.005,teleport=.04,panRetry=.018}
       S={alive=true,running=false,token=0,cycles=0,dig=nil,water=nil,sell=true,selling=false,doubleShake=true,
