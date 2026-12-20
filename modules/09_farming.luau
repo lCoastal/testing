@@ -503,7 +503,7 @@ end
             timing.panTotal,timing.panRetryWait,shakeElapsed,
             timing.shakeWait,timing.deliberateWait)
         -- diagEvent is intentionally disabled in core, so emit this directly.
-        print("[GALAXIS FARM TIMING v2] "..timingReport)
+        print("[GALAXIS FARM TIMING v3] "..timingReport)
         -- Treasure-only mode runs a SINGLE complete pan, then hands control
         -- back to the independent map-hunt loop to inspect newly earned maps.
         if S.treasureStandalone and not S.running then
