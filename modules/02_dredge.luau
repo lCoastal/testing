@@ -999,10 +999,18 @@ end
             return false
         end
         local ok=pcall(function() avatar.CFrame=cf end)
-        if not ok or not pause(S.timing("teleport"),id) then return false end
-        avatar=root()
-        local after=avatar and (avatar.Position-cf.Position).Magnitude or math.huge
-        if after<=2.5 then return true end
+        if not ok then return false end
+        -- Check immediately; only poll briefly if the character root has not
+        -- replicated to the target yet. This replaces the fixed teleport sleep.
+        local deadline=os.clock()+.10
+        repeat
+            if not valid(id) then return false end
+            avatar=root()
+            local after=avatar and (avatar.Position-cf.Position).Magnitude or math.huge
+            if after<=2.5 then return true end
+            if os.clock()>=deadline then break end
+            task.wait(.01)
+        until false
         if attempt==3 then
             S.diagEvent("FARM_PHASE_POSITION_FAILED",string.format(
                 "before=%.1f after=%.1f zone=%s",
