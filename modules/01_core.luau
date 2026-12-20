@@ -56,9 +56,9 @@ if type(readfile)=="function" and fileExists(ACTIVE_LOG_POINTER) then
         if saved:match("^[%w_%-%.]+%.txt$") and #saved<=120 then FILE=saved end
     end
 end
-      CFG={dig=.025,shake=.028,shakeGap=.008,teleport=.06,panRetry=.035,rewardGap=.08,logGap=.5,timeout=3,panTimeout=12,collectTimeout=6,digStall=2.8,recoveryDelay=.25,maxDig=600,maxShake=180}
+      CFG={dig=.025,shake=.028,shakeGap=.008,teleport=.06,panRetry=.035,rewardGap=.025,logGap=.5,timeout=3,panTimeout=12,collectTimeout=6,digStall=2.8,recoveryDelay=.25,maxDig=600,maxShake=180}
 -- Turbo timings are optional; regular timings remain available for comparison.
-      TURBO={dig=.012,shake=.012,shakeGap=.003,teleport=.04,panRetry=.008}
+      TURBO={dig=.012,shake=.006,shakeGap=.001,teleport=.04,panRetry=.003}
       S={alive=true,running=false,token=0,cycles=0,dig=nil,water=nil,sell=true,selling=false,doubleShake=true,
     antiAfk=true,earlyTP=false,turbo=true,recentTimes={},totalCycleTime=0,
     waiting=false,completed=false,rewards=0,lastReward=0,seen={},links={},completion=nil,
@@ -517,7 +517,7 @@ end
     while os.clock()<deadline do
         if not valid(id) then return false end
         if ready and ready() then return true end
-        task.wait(.01)
+        task.wait(.005)
     end
     return valid(id)
 end
@@ -602,7 +602,7 @@ end
             S.diagEvent("RPC_SLOW_WAIT",r.Name..
                 " exceeded 3s; waiting for original server reply, no duplicate sent")
         end
-        task.wait(.02)
+        task.wait(.005)
     end
     if not valid(id) then return false,nil,"Worker stopped" end
     if not call.done then
