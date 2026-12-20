@@ -316,7 +316,8 @@ end
                 end
                 return "Collect failed: "..tostring(err)
             end
-            if not pause(S.timing("dig"),id) then return end
+            -- Collect is a RemoteFunction: its response is our pacing gate.
+            -- Do not add a second fixed delay after the server has replied.
             local after=fill(r)
             if S.treasureStandalone and not S.running and (not after or after<=before+.001) then
                 -- One extra replication window after a Collect response.
@@ -379,13 +380,7 @@ end
                 "zone=%s distance=%.2f",
                 tostring(S.dredgeAt),remaining))
         end
-        -- Dredge changes zones and Luck Cap, so a one-time settle check
-        -- after new-zone arrival avoids racing a server position update.
-        -- Ordinary Auto Farm gets no extra wait.
-        if S.dredge and S.dredgeAt and
-            (S.cycles-(S.dredgeZoneCycle or 0))<1 then
-            if not pause(.18,id) then return end
-        end
+        -- farmMove already confirms arrival; no extra zone-entry sleep.
         local waterTime=os.clock()-waterStart
         S.rewards=0;S.lastReward=0;S.completed=false;S.waiting=true;S.seen={}
         local panStart=os.clock()
