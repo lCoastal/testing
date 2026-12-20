@@ -259,11 +259,19 @@ end
         target=S.capacity() or target
         S.treasurePanCycleActive=true
         local cycleStart=os.clock()
+        local timing={
+            digMove=0,collectTotal=0,collectMax=0,collectCount=0,
+            collectReplicationWait=0,waterMove=0,
+            panTotal=0,panAttempts=0,panRetryWait=0,
+            shakeWait=0,deliberateWait=0
+        }
         S.diagEvent("CYCLE_START","fill="..tostring(fill(r))..
             " target="..tostring(target).." zone="..tostring(S.dredgeAt or S.activeZone))
         show("Digging")
         S.traceBegin("MOVE_TO_DIG","")
+        local digMoveStart=os.clock()
         local moved=farmMove(S.dig,id)
+        timing.digMove=os.clock()-digMoveStart
         S.traceEnd("MOVE_TO_DIG","success="..tostring(moved))
         if not moved then return "Dig teleport failed" end
         if S.treasureStandalone and not S.running then
@@ -303,8 +311,12 @@ end
             S.diagCollectPendingAt=sent
             local ok,response,err=invoke(r.dig,id,1)
             S.diagCollectPendingAt=nil
+            local collectElapsed=os.clock()-sent
+            timing.collectCount+=1
+            timing.collectTotal+=collectElapsed
+            timing.collectMax=math.max(timing.collectMax,collectElapsed)
             S.diagDigCalls+=1
-            S.diagLastCollectMs=math.floor((os.clock()-sent)*1000+.5)
+            S.diagLastCollectMs=math.floor(collectElapsed*1000+.5)
             S.diagLastCollectResult=ok and tostring(response) or tostring(err)
             if not ok then
                 if tostring(err):find("Prior Collect request settled",1,true) then
@@ -322,12 +334,16 @@ end
             if S.treasureStandalone and not S.running and (not after or after<=before+.001) then
                 -- One extra replication window after a Collect response.
                 -- Don't change the normal Auto Farm turbo pacing.
-                local untilAt=os.clock()+.65
+                local replicationStart=os.clock()
+                local untilAt=replicationStart+.65
                 while valid(id) and os.clock()<untilAt do
                     task.wait(.05)
                     after=fill(r)
                     if after and after>before+.001 then break end
                 end
+                local replicationElapsed=os.clock()-replicationStart
+                timing.collectReplicationWait+=replicationElapsed
+                timing.deliberateWait+=replicationElapsed
                 if not after or after<=before+.001 then
                     return "Treasure farm: Collect did not increase pan Fill ("
                         ..tostring(before).." -> "..tostring(after)
@@ -362,6 +378,7 @@ end
         local waterStart=os.clock()
         S.traceBegin("MOVE_TO_WATER","")
         moved=farmMove(S.water,id)
+        timing.waterMove=os.clock()-waterStart
         S.traceEnd("MOVE_TO_WATER","success="..tostring(moved))
         if not moved then return "Water teleport failed" end
         if S.treasureStandalone and not S.running then
@@ -393,7 +410,10 @@ end
             -- Immediately try Pan after arriving at water.
             -- Position checks are reserved for rejected Dredge calls.
             panAttempts+=1
+            local panCallStart=os.clock()
             local ok,response,err=invoke(r.pan,id)
+            timing.panTotal+=os.clock()-panCallStart
+            timing.panAttempts=panAttempts
             if not ok then return "Pan call failed: "..tostring(err) end
             if response==true then accepted=true;break end
             -- Dredge and independent Treasure farming can repair pan-water
@@ -408,7 +428,11 @@ end
                     if not farmMove(S.water,id) then return "Water recovery failed" end
                 end
             end
+            local retryWaitStart=os.clock()
             if not pause(S.timing("panRetry"),id) then return end
+            local retryWait=os.clock()-retryWaitStart
+            timing.panRetryWait+=retryWait
+            timing.deliberateWait+=retryWait
         end
         if not accepted then return "Pan rejected" end
         S.traceEnd("PAN_INVOKE",string.format(
@@ -429,14 +453,22 @@ end
             if not requirePanEquipped(r,id) then return "Pan unequipped during shake" end
             if not pcall(function() r.shake:FireServer() end) then return "Shake failed" end
             if S.doubleShake then
+                local gapStart=os.clock()
                 if not pause(S.timing("shakeGap"),id,finished) then return end
+                local gapWait=os.clock()-gapStart
+                timing.shakeWait+=gapWait
+                timing.deliberateWait+=gapWait
                 if not finished() then
                     if not pcall(function() r.shake:FireServer() end) then
                         return "Shake failed"
                     end
                 end
             end
+            local shakeWaitStart=os.clock()
             if not pause(S.timing("shake"),id,finished) then return end
+            local shakeWait=os.clock()-shakeWaitStart
+            timing.shakeWait+=shakeWait
+            timing.deliberateWait+=shakeWait
         end
         if not done then
             local deadline=os.clock()+1.5
@@ -460,9 +492,16 @@ end
         local recent=S.recentTimes
         recent[#recent+1]=total
         if #recent>10 then table.remove(recent,1) end
+        local shakeElapsed=os.clock()-shakeStart
+        local collectAvg=timing.collectCount>0 and
+            timing.collectTotal/timing.collectCount or 0
         S.diagEvent("CYCLE_DONE",string.format(
-            "cycle=%d total=%.3fs dig=%.3fs water=%.3fs pan=%.3fs shake=%.3fs",
-            S.cycles,total,digTime,waterTime,panTime,os.clock()-shakeStart))
+            "cycle=%d total=%.3fs digMove=%.3fs collect=%d calls avg=%.0fms max=%.0fms sum=%.3fs collectReplicationWait=%.3fs waterMove=%.3fs pan=%d attempts rpc=%.3fs retryWait=%.3fs shake=%.3fs shakeWait=%.3fs deliberateWait=%.3fs",
+            S.cycles,total,timing.digMove,timing.collectCount,
+            collectAvg*1000,timing.collectMax*1000,timing.collectTotal,
+            timing.collectReplicationWait,timing.waterMove,timing.panAttempts,
+            timing.panTotal,timing.panRetryWait,shakeElapsed,
+            timing.shakeWait,timing.deliberateWait))
         -- Treasure-only mode runs a SINGLE complete pan, then hands control
         -- back to the independent map-hunt loop to inspect newly earned maps.
         if S.treasureStandalone and not S.running then
