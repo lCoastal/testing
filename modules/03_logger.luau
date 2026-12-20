@@ -1,5 +1,10 @@
 -- Galaxis module: 03_logger.luau
 -- Loaded by beta.luau into the shared Galaxis environment.
+-- Core normally initializes P; guard against early autoexecute timing too.
+if not P then
+    local players=game:GetService("Players")
+    P=players.LocalPlayer or players.PlayerAdded:Wait()
+end
       function cell(v)
     local s=tostring(v==nil and "" or v)
     return (s:gsub("[\t\r\n]"," "))
@@ -199,7 +204,8 @@ function S.switchToNewMineralLog()
     S.diagEvent("MINERAL_LOG_NEW_FILE",FILE)
     return true,FILE
 end
-      backpack=P:WaitForChild("BackpackTwo")
+      backpack=P:WaitForChild("BackpackTwo",20)
+if not backpack then error("BackpackTwo did not replicate within 20 seconds") end
 for _,item in ipairs(backpack:GetChildren()) do L.seen[item]=true end
       function stopLogger()
     if not L.running then return end
