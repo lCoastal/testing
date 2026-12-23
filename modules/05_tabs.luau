@@ -86,17 +86,30 @@ S.actionTraceButton.TextSize=11
 S.turboButton=button("TURBO: ON",14,253,149,36,farmPage)
 S.doubleShakeButton=button("DOUBLE SHAKE: ON",177,253,149,36,farmPage)
 relocate(S.farmInstructions,farmPage,14,295)
-relocate(S.antiAfkButton,farmPage,14,341)
-relocate(S.actionTraceButton,farmPage,14,383)
-S.actionTraceButton.Size=UDim2.fromOffset(149,25)
-S.newMineralLogButton=button("NEW LOG FILE",177,383,149,25,farmPage)
+S.farmInstructions.Size=UDim2.fromOffset(312,22)
+relocate(S.antiAfkButton,farmPage,14,320)
+S.antiAfkButton.Size=UDim2.fromOffset(312,32)
+relocate(S.actionTraceButton,farmPage,14,357)
+S.actionTraceButton.Size=UDim2.fromOffset(312,25)
+S.mineralLoggerButton=button("MINERAL LOG: OFF",14,388,149,26,farmPage)
+S.mineralLoggerButton.TextSize=11
+S.refreshMineralLoggerControls()
+bind(S.mineralLoggerButton.MouseButton1Click,function()
+    local ok,detail=S.setMineralLogging(not L.running)
+    if ok then
+        show(L.running and ("Mineral logger ON | "..tostring(detail)) or "Mineral logger OFF")
+    else
+        show("Logger FAILED: "..tostring(detail):sub(1,95))
+    end
+end)
+S.newMineralLogButton=button("NEW LOG FILE",177,388,149,26,farmPage)
 S.newMineralLogButton.TextSize=11
 bind(S.newMineralLogButton.MouseButton1Click,function()
     if S.logRotateBusy then return end
     S.logRotateBusy=true
     local ok,fileOrError=S.switchToNewMineralLog()
     if ok then
-        show("Mineral log changed: "..fileOrError)
+        show("New mineral log: "..fileOrError..(L.running and "" or " | OFF"))
     else
         show("New log FAILED: "..tostring(fileOrError):sub(1,95))
     end

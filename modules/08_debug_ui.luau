@@ -1,24 +1,34 @@
 -- Galaxis module: 08_debug_ui.luau
 -- Loaded by beta.luau into the shared Galaxis environment.
-S.liveTitle=label("LIVE DEBUG  /  EVENT LOG",14,9,312,26,12,FG)
+S.liveTitle=label("DEBUG  /  LOGGERS",14,9,312,26,12,FG)
 relocate(S.liveTitle,livePage,14,9)
-S.liveStatus=label("Read-only event logging is independent of disabled automatic diagnostics. Check the event TXT for effects, flags, and timers.",14,42,312,222,11,FG)
+S.liveStatus=label("Event logging and mineral logging are independent. Switch event logging here; use the FARM tab for mineral logging.",14,42,312,66,11,FG)
 relocate(S.liveStatus,livePage,14,42)
 S.liveStatus.TextWrapped=true
 S.liveStatus.TextYAlignment=Enum.TextYAlignment.Top
-S.liveFileLabel=label("EVENT LOG: "..(S.eventLogError and "WRITE ERROR" or tostring(S.eventLogFile)),14,269,312,34,10,MUTED)
+S.eventLoggerButton=button("EVENT LOG: "..(S.eventLoggingEnabled and "ON" or "OFF"),14,116,312,36,livePage)
+bind(S.eventLoggerButton.MouseButton1Click,function()
+    local ok,detail=S.setEventLogging(not S.eventLoggingEnabled)
+    if ok then
+        S.liveInfo.Text=S.eventLoggingEnabled and "Event logger ON." or "Event logger OFF."
+    else
+        S.liveInfo.Text="Event logger FAILED: "..tostring(detail)
+    end
+end)
+S.liveFileLabel=label("EVENT LOG: "..(S.eventLogError and "WRITE ERROR" or tostring(S.eventLogFile)),14,163,312,53,10,MUTED)
 S.eventLogFileLabel=S.liveFileLabel
-relocate(S.liveFileLabel,livePage,14,269)
+relocate(S.liveFileLabel,livePage,14,163)
 S.liveFileLabel.TextWrapped=true
-S.liveCopyButton=button("COPY LIVE DEBUG REPORT",14,314,312,36,livePage)
-S.mineralFileLabel=label("MINERAL LOG: "..FILE,14,352,312,30,10,MUTED)
-relocate(S.mineralFileLabel,livePage,14,352)
+S.mineralFileLabel=label("MINERAL LOG",14,220,312,48,10,MUTED)
+relocate(S.mineralFileLabel,livePage,14,220)
 S.mineralFileLabel.TextWrapped=true
-S.liveInfo=label("Automatic logging disabled. Manual report export remains available.",14,385,312,25,10,MUTED)
-relocate(S.liveInfo,livePage,14,385)
+S.refreshMineralLoggerControls()
+S.liveCopyButton=button("COPY LIVE DEBUG REPORT",14,278,312,36,livePage)
+S.liveInfo=label("Manual report export remains available.",14,325,312,39,10,MUTED)
+relocate(S.liveInfo,livePage,14,325)
 S.liveInfo.TextWrapped=true
-S.perfLabel=label("FPS: measuring... | Frame: measuring...",14,413,312,23,11,FG)
-relocate(S.perfLabel,livePage,14,413)
+S.perfLabel=label("FPS: measuring... | Frame: measuring...",14,373,312,23,11,FG)
+relocate(S.perfLabel,livePage,14,373)
 bind(S.liveCopyButton.MouseButton1Click,function()
     S.liveDebugRecord("MANUAL_EXPORT",S.liveDebugDetails())
     S.flushLiveDebug()

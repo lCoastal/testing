@@ -84,12 +84,16 @@ end
     end
     if ok then
         L.error=nil
+        L.retryAt=0
     else
         local retry={}
         for _,line in ipairs(batch) do retry[#retry+1]=line end
         for _,line in ipairs(L.unsaved) do retry[#retry+1]=line end
         L.unsaved=retry
         L.error=tostring(err or "No supported file-write API")
+        L.retryAt=os.clock()+5
+        L.running=false
+        if S.refreshMineralLoggerControls then S.refreshMineralLoggerControls() end
         outputWarning("mineral-file-"..tostring(err),"[GALAXIS HUB LOGGER] Write failure:",err)
     end
     L.writing=false
@@ -167,13 +171,25 @@ function S.initializeMineralFile()
         if not ok then L.error=tostring(err) end
     end
 end
-L.running=false -- Mineral logging disabled; preserve farming reward tracking.
+L.running=false -- OFF by default; farming reward tracking stays independent.
+L.initialized=false
+L.controlBusy=false
+L.generation=0
+L.retryAt=0
 L.nextRotationAt=os.clock()+1800
-function S.switchToNewMineralLog()
-    if not L.running then return false,"Logger stopped" end
+function S.refreshMineralLoggerControls()
+    if S.mineralLoggerButton then
+        S.mineralLoggerButton.Text="MINERAL LOG: "..(L.running and "ON" or "OFF")
+    end
+    if S.mineralFileLabel then
+        local name=L.initialized and FILE or "(not started)"
+        S.mineralFileLabel.Text="MINERAL LOG: "..(L.running and "ON" or "OFF").." | "..name
+    end
+end
+local function rotateMineralFile()
     if L.writing then return false,"Write in progress; try again" end
     finishBatch()
-    if L.writing or #L.unsaved>0 or L.error then
+    if L.writing or #L.unsaved>0 then
         return false,L.error or "Old log couldn't be flushed"
     end
     if type(writefile)~="function" then return false,"writefile unavailable" end
@@ -195,24 +211,76 @@ function S.switchToNewMineralLog()
     L.pan=0
     L.minerals=0
     L.error=nil
+    L.initialized=true
+    L.retryAt=0
     L.nextRotationAt=os.clock()+1800
+    S.refreshMineralLoggerControls()
     S.diagEvent("MINERAL_LOG_NEW_FILE",FILE)
     return true,FILE
+end
+local function withMineralControl(action)
+    if L.controlBusy or L.writing then return false,"Logger busy; try again" end
+    L.controlBusy=true
+    local ran,ok,detail=pcall(action)
+    L.controlBusy=false
+    if not ran then return false,tostring(ok) end
+    return ok,detail
+end
+function S.switchToNewMineralLog()
+    -- A new file is allowed even with logging OFF. Don't silently turn it ON.
+    return withMineralControl(rotateMineralFile)
 end
       backpack=P:WaitForChild("BackpackTwo")
 for _,item in ipairs(backpack:GetChildren()) do L.seen[item]=true end
       function stopLogger()
-    if not L.running then return end
     L.running=false
+    L.generation+=1
     finishBatch()
+    S.refreshMineralLoggerControls()
+end
+function S.setMineralLogging(enabled)
+    if not enabled then
+        if L.controlBusy then return false,"Logger busy; try again" end
+        stopLogger()
+        return true,FILE
+    end
+    if L.running then return true,FILE end
+    return withMineralControl(function()
+        if not S.alive then return false,"Hub closed" end
+        if not L.initialized then
+            -- Start a fresh session file instead of rereading a potentially huge old log.
+            local ok,err=rotateMineralFile()
+            if not ok then return false,err end
+        else
+            finishBatch()
+            if L.writing or #L.unsaved>0 then
+                return false,L.error or "Old log couldn't be flushed"
+            end
+        end
+        if not S.alive then return false,"Hub closed" end
+        -- Don't log items acquired while disabled or recount existing inventory.
+        for _,item in ipairs(backpack:GetChildren()) do L.seen[item]=true end
+        L.generation+=1
+        L.running=true
+        L.error=nil
+        L.nextRotationAt=os.clock()+1800
+        S.refreshMineralLoggerControls()
+        return true,FILE
+    end)
 end
 E.StopUniversalLogger=stopLogger
 bind(backpack.ChildAdded,function(item)
     if L.running then
         logItem(item)
         if item:GetAttribute("ItemType")==nil then
-            task.delay(.1,function() if L.running then logItem(item) end end)
+            local generation=L.generation
+            task.delay(.1,function()
+                if L.running and L.generation==generation then logItem(item) end
+            end)
         end
+    elseif item:IsA("Tool") then
+        -- Preserve the dedup set for items acquired or re-equipped while OFF.
+        L.seen[item]=true
     end
     if not S.running or not S.waiting then return end
     local id=S.token
@@ -225,22 +293,28 @@ bind(backpack.ChildAdded,function(item)
         end
     end)
 end)
+-- One worker for the Hub lifetime; toggling does not spawn duplicates.
 task.spawn(function()
-    while L.running do
-        task.wait(.05)
-        if #L.pending>0 and os.clock()-L.lastItem>=CFG.logGap then
-            finishBatch()
-        elseif #L.unsaved>0 then
-            flush()
-        end
-        if L.running and not L.writing and os.clock()>=L.nextRotationAt then
-            local ok,err=S.switchToNewMineralLog()
-            if not ok then
-                L.nextRotationAt=os.clock()+30
-                outputWarning("mineral-rotation","[GALAXIS HUB LOGGER] Rotation failed:",err)
+    while S.alive do
+        task.wait(L.running and .05 or .5)
+        if not S.alive then break end
+        if not L.controlBusy then
+            if #L.pending>0 and (not L.running or os.clock()-L.lastItem>=CFG.logGap) then
+                finishBatch()
+            elseif #L.unsaved>0 and os.clock()>=L.retryAt then
+                flush()
+            end
+            if L.running and not L.writing and os.clock()>=L.nextRotationAt then
+                local ok,err=S.switchToNewMineralLog()
+                if not ok then
+                    L.nextRotationAt=os.clock()+30
+                    outputWarning("mineral-rotation","[GALAXIS HUB LOGGER] Rotation failed:",err)
+                end
             end
         end
     end
+    -- Flush a final queued batch if a write was already underway when closed.
+    if #L.pending>0 or #L.unsaved>0 then finishBatch() end
 end)
 
 -- Remove half-initialized GUIs left behind by earlier startup crashes.
@@ -254,6 +328,14 @@ do
     local file, fileSize, ready = nil, 0, false
     local queue, state = {}, {}
     local dropped, writing, stopped = 0, false, false
+    local enabled = true
+    S.eventLoggingEnabled = true
+    local function refreshEventControls()
+        S.eventLoggingEnabled = enabled and not stopped
+        if S.eventLoggerButton then
+            S.eventLoggerButton.Text = "EVENT LOG: " .. (S.eventLoggingEnabled and "ON" or "OFF")
+        end
+    end
     local MAX_QUEUE, MAX_BYTES = 400, 256 * 1024
     local HEADER = "Time (local)\tServer Job\tKind\tSignal\tSource\tPrevious\tCurrent\tObserved seconds\n"
     local job = tostring(game.JobId)
@@ -528,15 +610,34 @@ do
     -- per attribute. The bounded one-second sample also picks up UI changes.
     for _, root in ipairs({W, P, lighting}) do
         bind(root.AttributeChanged, function(name)
-            if not stopped and S.alive and relevant(name) then
+            if enabled and not stopped and S.alive and relevant(name) then
                 attr(root, name, root:GetAttribute(name))
             end
         end)
     end
     S.eventLogFile = "(initializing)"
+    S.setEventLogging = function(value)
+        if stopped or not S.alive then return false,"Hub closed" end
+        if enabled == value then return true,S.eventLogFile end
+        enabled = value
+        refreshEventControls()
+        if enabled then
+            -- A fresh snapshot avoids pretending we observed changes while OFF.
+            state = {}
+            row("LOGGER_ENABLED", "Event logger", "Beta", nil, "Resumed")
+            sampleSafely()
+        else
+            row("LOGGER_DISABLED", "Event logger", "Beta", nil, "Paused")
+            state = {}
+        end
+        flushEvents()
+        return true,S.eventLogFile
+    end
     S.stopEventLogger = function()
         if stopped then return end
         stopped = true
+        enabled = false
+        refreshEventControls()
         row("SESSION_END", "Event logger", "Beta", nil, "Closed")
         flushEvents()
     end
@@ -548,7 +649,7 @@ do
         while S.alive and not stopped do
             task.wait(1)
             if not S.alive or stopped then break end
-            sampleSafely()
+            if enabled then sampleSafely() end
             if os.clock() >= nextFlush then
                 flushEvents()
                 nextFlush = os.clock() + 3
