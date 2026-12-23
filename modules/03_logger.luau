@@ -59,117 +59,224 @@ end
     if mutation==nil then mutation=search(d,{"Modifier","Mutation"}) end
     return weight,mutation,true
 end
+
+-- Snapshot only replicated attributes and the visible Boosts UI, once per pan.
+-- Attribute timers are raw observations, not proof that an event is active.
+local patterns={
+    "nomad","totem","meteor","geodeshower","blizzard","snowstorm","mythicrift",
+    "nimue","riverrapids","solar","volcanic","swampfog","modifiersurge","starfall",
+    "sandstorm","void","hallow","candycane","roserain","egghunt","shiftingtide",
+    "bonfire","adminshower","adminblessing","thunderstorm","cookie","rainbow",
+    "christmas","ornament","presentrain","doubleshard","buffvote","sunblessing",
+    "infernalheart","firefly","potion","ambrosia","brew","stardustshake",
+    "travelersmix","wateroflife","temporaryevent","boostedluck","luckevent",
+    "luckboost","globalbuff","serverbuff","doubleluck","quadrupleluck","eightluck",
+    "weather","eventactive","eventtimer","worldevent","activeevent","presentdelivery",
+    "giftstorm","rain","fog"
+}
+local function normalized(v)
+    return tostring(v):lower():gsub("[^%w]","")
+end
+local function relevant(name)
+    local k=normalized(name)
+    if k=="meteorshards" or k=="voidshards" or k=="voidstone"
+        or k=="permluckstacks" then return false end
+    for _,p in ipairs(patterns) do
+        if k:find(p,1,true) then return true end
+    end
+    return k=="event" or k=="buff" or k=="buffs"
+end
+local function detail(name)
+    local k=normalized(name)
+    return k=="active" or k=="enabled" or k=="stacks" or k=="count"
+        or k=="progress" or k=="fill" or k=="amount" or k=="boostname"
+        or k=="charge" or k=="percent" or k=="percentage" or k=="level"
+        or k:find("fill",1,true)~=nil
+        or k=="value" or k:find("timer",1,true)~=nil
+        or k:find("remaining",1,true)~=nil
+end
+local function snapshotBonuses()
+    if not S.eventLoggingEnabled then return "DISABLED" end
+    local out={}
+    local function add(name,v,includeZero)
+        if #out>=150 or v==nil or v==false then return end
+        if not includeZero and (v==0 or v=="" or v=="0" or v=="0:00" or v=="00:00") then return end
+        out[#out+1]=cell(name):sub(1,100).."="..cell(v):sub(1,120)
+    end
+    local function attrs(obj,prefix,scoped)
+        if not obj then return end
+        for name,value in pairs(obj:GetAttributes()) do
+            if relevant(name) or (scoped and detail(name)) then
+                add(prefix..name,value,scoped)
+            end
+        end
+    end
+    local function values(obj,prefix,limit)
+        if not obj then return end
+        for i,child in ipairs(obj:GetChildren()) do
+            if i>limit then break end
+            if child:IsA("ValueBase") and relevant(child.Name) then
+                add(prefix..child.Name,child.Value)
+            end
+        end
+    end
+    local W=game:GetService("Workspace")
+    local stats=P:FindFirstChild("Stats")
+    attrs(W,"World.")
+    attrs(P,"Player.")
+    attrs(stats,"Stats.")
+    values(stats,"Stats.",100)
+    attrs(game:GetService("Lighting"),"Lighting.")
+    local map=W:FindFirstChild("Map")
+    local events=map and map:FindFirstChild("EventStuff")
+    if events then
+        attrs(events,"Event.")
+        values(events,"Event.",100)
+        for i,child in ipairs(events:GetChildren()) do
+            if i>100 then break end
+            if relevant(child.Name) then attrs(child,"Event."..child.Name..".",true) end
+        end
+    end
+    local gui=P:FindFirstChild("PlayerGui")
+    local main=gui and gui:FindFirstChild("MainUI")
+    local boosts=main and main:FindFirstChild("Boosts")
+    if boosts then
+        for i,boost in ipairs(boosts:GetChildren()) do
+            if i>70 then break end
+            -- Only visible boost entries; decorative children are excluded.
+            if boost:IsA("GuiObject") and boost.Visible and
+                (relevant(boost.Name) or boost:FindFirstChild("Timer") or
+                boost:FindFirstChild("Fill") or boost:FindFirstChild("Progress")) then
+                local prefix="Boost."..boost.Name
+                add(prefix,"VISIBLE")
+                attrs(boost,prefix..".",true)
+                for j,child in ipairs(boost:GetDescendants()) do
+                    if j>40 then break end
+                    if detail(child.Name) or relevant(child.Name) then
+                        if child:IsA("TextLabel") or child:IsA("TextButton") or child:IsA("TextBox") then
+                            add(prefix.."."..child.Name,child.Text,true)
+                        elseif child:IsA("ValueBase") then
+                            add(prefix.."."..child.Name,child.Value,true)
+                        elseif child:IsA("GuiObject") and normalized(child.Name)=="fill" then
+                            add(prefix..".FillScale",string.format("%.3f,%.3f",child.Size.X.Scale,child.Size.Y.Scale),true)
+                        end
+                        attrs(child,prefix.."."..child.Name..".",true)
+                    end
+                end
+            end
+        end
+    end
+    table.sort(out)
+    return #out>0 and table.concat(out,"; ") or "NONE OBSERVED"
+end
+local function panSnapshot()
+    local ok,bonuses=pcall(snapshotBonuses)
+    return {
+        time=os.date("%Y-%m-%d %H:%M:%S"),
+        luck=stat({"TotalLuck","ActiveLuck","MiningLuck","Luck"}),
+        size=stat({"SizeBoost","SizeMultiplier"}),
+        mod=stat({"ModifierBoost","ModBoost","MutationBoost"}),
+        cap=stat({"Capacity","PanCapacity"}),zone=zone(),
+        bonuses=ok and bonuses or "SNAPSHOT ERROR: "..cell(bonuses)
+    }
+end
+local LOG_HEADER="Time\tPan\tRecord\tMineral\tMutation\tWeight (kg)\tItemID\tLuck\tSize Boost\tModifier Boost\tCapacity\tZone\tObserved bonuses/events\n"
+local FLUSH_INTERVAL, FLUSH_BYTES = 10, 32768
+L.bytes=0
+L.nextFlushAt=os.clock()+FLUSH_INTERVAL
+S.eventLoggingEnabled=true
+S.eventLogFile="Included in mineral log"
+function S.setEventLogging(enabled)
+    if not S.alive then return false,"Hub closed" end
+    S.eventLoggingEnabled=enabled==true
+    if S.eventLoggerButton then
+        S.eventLoggerButton.Text="PAN BONUSES: "..(S.eventLoggingEnabled and "ON" or "OFF")
+    end
+    return true,S.eventLogFile
+end
+function S.stopEventLogger() end -- No separate event worker or file.
+
       function flush()
     if L.writing or #L.unsaved==0 then return end
     L.writing=true
     -- Move queued rows aside BEFORE a potentially yielding file operation.
     -- New batches appended during a write must not be erased afterward.
     local batch=L.unsaved
+    local batchBytes=L.bytes
     L.unsaved={}
+    L.bytes=0
     local chunk=table.concat(batch)
     local destination=FILE
     local ok,err=false,nil
-    -- Prefer appendfile, but fall back to read+write if the executor exposes
-    -- appendfile but its implementation fails for this file.
+    -- Never read or rewrite an existing log, even on append failure.
     if type(appendfile)=="function" then
-        ok,err=pcall(appendfile,destination,chunk)
-    end
-    if not ok and type(readfile)=="function" and type(writefile)=="function" then
-        local readOk,existing=pcall(readfile,destination)
-        if readOk and type(existing)=="string" then
-            ok,err=pcall(writefile,destination,existing..chunk)
-        else
-            err="Could not read existing mineral log: "..tostring(existing)
-        end
+        local called,result=pcall(appendfile,destination,chunk)
+        ok=called and result~=false
+        if not ok then err=result end
+    else
+        err="appendfile unavailable"
     end
     if ok then
         L.error=nil
         L.retryAt=0
+        L.nextFlushAt=os.clock()+FLUSH_INTERVAL
     else
         local retry={}
         for _,line in ipairs(batch) do retry[#retry+1]=line end
         for _,line in ipairs(L.unsaved) do retry[#retry+1]=line end
         L.unsaved=retry
+        L.bytes+=batchBytes
         L.error=tostring(err or "No supported file-write API")
         L.retryAt=os.clock()+5
         L.running=false
         if S.refreshMineralLoggerControls then S.refreshMineralLoggerControls() end
-        outputWarning("mineral-file-"..tostring(err),"[GALAXIS HUB LOGGER] Write failure:",err)
+        outputWarning("mineral-file-write","[GALAXIS HUB LOGGER] Write failure:",err)
     end
     L.writing=false
 end
-      function finishBatch()
+      function finishBatch(force)
     if #L.pending>0 then
         L.pan+=1
-        local lines={}
+        local p=L.snapshot or panSnapshot()
+        local lines={table.concat({
+            cell(p.time),cell(L.pan),"PAN","","","","",
+            cell(p.luck),cell(p.size),cell(p.mod),cell(p.cap),cell(p.zone),cell(p.bonuses)
+        },"\t")}
         for _,d in ipairs(L.pending) do
             local w,m,has=itemData(d.item)
             w=w or d.weight or "UNKNOWN"
             m=m or d.mutation or (has and "None" or "UNKNOWN")
             lines[#lines+1]=table.concat({
-                cell(d.time),cell(L.pan),cell(d.name),cell(m),cell(w),
-                cell(d.id),cell(d.luck),cell(d.size),cell(d.mod),cell(d.cap),cell(d.zone)
+                cell(d.time),cell(L.pan),"MINERAL",cell(d.name),cell(m),cell(w),
+                cell(d.id),"","","","","",""
             },"\t")
         end
         L.minerals+=#L.pending
         L.pending={}
-        L.unsaved[#L.unsaved+1]=table.concat(lines,"\n").."\n"
+        L.snapshot=nil
+        L.snapshotCycle=nil
+        local chunk=table.concat(lines,"\n").."\n"
+        L.unsaved[#L.unsaved+1]=chunk
+        L.bytes+=#chunk
     end
-    flush()
+    if force then flush() end
 end
       function logItem(item)
     if not L.running or L.seen[item] or not item:IsA("Tool") then return end
     if item:GetAttribute("ItemType")~="Valuable" then return end
     L.seen[item]=true
+    -- If rewards from two auto cycles arrive less than logGap apart, split them.
+    if #L.pending>0 and S.waiting and L.snapshotCycle~=S.cycles then finishBatch() end
+    if #L.pending==0 then
+        L.snapshot=panSnapshot()
+        L.snapshotCycle=S.cycles
+    end
     local w,m=itemData(item)
     L.pending[#L.pending+1]={
         item=item,time=os.date("%Y-%m-%d %H:%M:%S"),name=item.Name,weight=w,mutation=m,
-        id=item:GetAttribute("ItemID") or "UNKNOWN",
-        luck=stat({"TotalLuck","ActiveLuck","MiningLuck","Luck"}),
-        size=stat({"SizeBoost","SizeMultiplier"}),
-        mod=stat({"ModifierBoost","ModBoost","MutationBoost"}),
-        cap=stat({"Capacity","PanCapacity"}),zone=zone()
+        id=item:GetAttribute("ItemID") or "UNKNOWN"
     }
     L.lastItem=os.clock()
-end
--- Read the existing log once at startup to resume pan numbering.
-function S.logStats(raw)
-    local maxPan,count=0,0
-    for line in raw:gmatch("[^\r\n]+") do
-        local n=tonumber(line:match("^[^\t]*\t([^\t]+)\t"))
-        if n then
-            maxPan=math.max(maxPan,n)
-            count+=1
-        end
-    end
-    return maxPan,count
-end
-function S.initializeMineralFile()
-    if type(writefile)~="function" then
-        L.error="writefile unavailable"
-        return
-    end
-    if fileExists(FILE) then
-        if type(readfile)~="function" then
-            L.error="readfile required to resume an existing mineral log"
-            return
-        end
-        local ok,raw=pcall(readfile,FILE)
-        if not ok then L.error="Cannot read existing log: "..tostring(raw);return end
-        if raw~="" then
-            if raw:sub(1,#HEADER)~=HEADER then
-                L.error="Existing log format differs; cannot safely append"
-                return
-            end
-            L.pan,L.minerals=S.logStats(raw)
-        else
-            local written,err=pcall(writefile,FILE,HEADER)
-            if not written then L.error=tostring(err) end
-        end
-    else
-        local ok,err=pcall(writefile,FILE,HEADER)
-        if not ok then L.error=tostring(err) end
-    end
 end
 L.running=false -- OFF by default; farming reward tracking stays independent.
 L.initialized=false
@@ -182,30 +289,25 @@ function S.refreshMineralLoggerControls()
         S.mineralLoggerButton.Text="MINERAL LOG: "..(L.running and "ON" or "OFF")
     end
     if S.mineralFileLabel then
-        local name=L.initialized and FILE or "(not started)"
+        local name=L.error and ("WRITE ERROR: "..cell(L.error):sub(1,90)) or
+            (L.initialized and FILE or "(not started)")
         S.mineralFileLabel.Text="MINERAL LOG: "..(L.running and "ON" or "OFF").." | "..name
     end
 end
 local function rotateMineralFile()
     if L.writing then return false,"Write in progress; try again" end
-    finishBatch()
+    finishBatch(true)
     if L.writing or #L.unsaved>0 then
         return false,L.error or "Old log couldn't be flushed"
     end
-    if type(writefile)~="function" then return false,"writefile unavailable" end
-    local base="GalaxisHub_Minerals_"..os.date("%Y%m%d_%H%M%S")
-    local candidate=base..".txt"
-    local suffix=1
-    while fileExists(candidate) do
-        suffix+=1
-        candidate=base.."_"..suffix..".txt"
+    if type(writefile)~="function" or type(appendfile)~="function" then
+        return false,"writefile and appendfile are required (no read/rewrite fallback)"
     end
-    local ok,err=pcall(writefile,candidate,HEADER)
-    if not ok then return false,tostring(err) end
-    local saved,saveErr=pcall(writefile,ACTIVE_LOG_POINTER,candidate)
-    if not saved then
-        return false,"Failed to save current log filename: "..tostring(saveErr)
-    end
+    -- Unique names avoid checking or reading the contents of existing logs.
+    local candidate="GalaxisHub_Minerals_"..os.date("%Y%m%d_%H%M%S").."_"..
+        HttpService:GenerateGUID(false):sub(1,8)..".txt"
+    local ok,err=pcall(writefile,candidate,LOG_HEADER)
+    if not ok or err==false then return false,tostring(err) end
     FILE=candidate
     L.logFile=FILE
     L.pan=0
@@ -214,6 +316,7 @@ local function rotateMineralFile()
     L.initialized=true
     L.retryAt=0
     L.nextRotationAt=os.clock()+1800
+    L.nextFlushAt=os.clock()+FLUSH_INTERVAL
     S.refreshMineralLoggerControls()
     S.diagEvent("MINERAL_LOG_NEW_FILE",FILE)
     return true,FILE
@@ -235,7 +338,7 @@ for _,item in ipairs(backpack:GetChildren()) do L.seen[item]=true end
       function stopLogger()
     L.running=false
     L.generation+=1
-    finishBatch()
+    finishBatch(true)
     S.refreshMineralLoggerControls()
 end
 function S.setMineralLogging(enabled)
@@ -252,7 +355,7 @@ function S.setMineralLogging(enabled)
             local ok,err=rotateMineralFile()
             if not ok then return false,err end
         else
-            finishBatch()
+            finishBatch(true)
             if L.writing or #L.unsaved>0 then
                 return false,L.error or "Old log couldn't be flushed"
             end
@@ -301,7 +404,9 @@ task.spawn(function()
         if not L.controlBusy then
             if #L.pending>0 and (not L.running or os.clock()-L.lastItem>=CFG.logGap) then
                 finishBatch()
-            elseif #L.unsaved>0 and os.clock()>=L.retryAt then
+            end
+            if #L.unsaved>0 and os.clock()>=L.retryAt and
+                (not L.running or L.bytes>=FLUSH_BYTES or os.clock()>=L.nextFlushAt) then
                 flush()
             end
             if L.running and not L.writing and os.clock()>=L.nextRotationAt then
@@ -314,348 +419,6 @@ task.spawn(function()
         end
     end
     -- Flush a final queued batch if a write was already underway when closed.
-    if #L.pending>0 or #L.unsaved>0 then finishBatch() end
+    if #L.pending>0 or #L.unsaved>0 then finishBatch(true) end
 end)
 
--- Remove half-initialized GUIs left behind by earlier startup crashes.
--- Also cleans old windows whose Close handler was never installed.
-
--- Independent, read-only temporary-effect/world-event logger.
--- Deliberately separate from L.running and the disabled action trace.
-do
-    local W = game:GetService("Workspace")
-    local lighting = game:GetService("Lighting")
-    local file, fileSize, ready = nil, 0, false
-    local queue, state = {}, {}
-    local dropped, writing, stopped = 0, false, false
-    local enabled = true
-    S.eventLoggingEnabled = true
-    local function refreshEventControls()
-        S.eventLoggingEnabled = enabled and not stopped
-        if S.eventLoggerButton then
-            S.eventLoggerButton.Text = "EVENT LOG: " .. (S.eventLoggingEnabled and "ON" or "OFF")
-        end
-    end
-    local MAX_QUEUE, MAX_BYTES = 400, 256 * 1024
-    local HEADER = "Time (local)\tServer Job\tKind\tSignal\tSource\tPrevious\tCurrent\tObserved seconds\n"
-    local job = tostring(game.JobId)
-    local patterns = {
-        "nomad", "totem", "meteor", "geodeshower", "blizzard", "snowstorm",
-        "mythicrift", "nimue", "riverrapids", "solarf", "volcaniceruption",
-        "swampfog", "modifiersurge", "starfall", "sandstorm", "void",
-        "hallow", "candycane", "roserain", "egghunt", "shiftingtide",
-        "bonfire", "adminshower", "adminblessing", "thunderstorm",
-        "cookie", "rainbow", "christmas", "ornament", "presentrain",
-        "doubleshard", "buffvote", "sunblessing", "infernalheart",
-        "firefly", "potion", "ambrosia", "brew", "stardustshake",
-        "travelersmix", "wateroflife", "temporaryevent", "boostedluck",
-        "luckevent", "luckboost", "globalbuff", "serverbuff", "doubleluck",
-        "quadrupleluck", "eightluck", "weather", "eventactive", "eventtimer",
-        "worldevent", "activeevent", "presentdelivery", "giftstorm"
-    }
-    local function normalized(v)
-        return tostring(v):lower():gsub("[^%w]", "")
-    end
-    local function relevant(v)
-        local k = normalized(v)
-        if k == "rain" or k == "fog" or k == "eruption" or k == "rapids"
-            or k == "solar" or k == "event" or k == "events" or k == "eventtime"
-            or k == "buff" or k == "buffs" then return true end
-        -- These are currencies, equipment or persistent stats, not live effects.
-        if k == "meteorshards" or k == "voidshards" or k == "friendtotemluck"
-            or k == "permluckstacks" or k == "voidstone" then return false end
-        for _, pattern in ipairs(patterns) do
-            if k:find(pattern, 1, true) then return true end
-        end
-        return false
-    end
-    local function field(v)
-        if v == nil then return "-" end
-        return (tostring(v):gsub("[%c]", " ")):sub(1, 200)
-    end
-    local function row(kind, label, source, prev, value, duration)
-        local line = table.concat({
-            os.date("%Y-%m-%d %H:%M:%S"), field(job), field(kind), field(label),
-            field(source), field(prev), field(value), field(duration)
-        }, "\t") .. "\n"
-        if #queue >= MAX_QUEUE then
-            table.remove(queue, 1)
-            dropped = dropped + 1
-        end
-        queue[#queue+1] = line
-    end
-    local function openLog()
-        if type(writefile) ~= "function" then return false, "writefile unavailable" end
-        local base = "GalaxisHub_Events_" .. os.date("%Y%m%d_%H%M%S")
-        local candidate, i = base .. ".txt", 1
-        while fileExists(candidate) do
-            candidate = base .. "_" .. i .. ".txt"
-            i = i + 1
-        end
-        local ok, err = pcall(writefile, candidate, HEADER)
-        if not ok then return false, err end
-        file, fileSize, ready = candidate, #HEADER, true
-        S.eventLogFile, S.eventLogError = file, nil
-        if S.eventLogFileLabel then S.eventLogFileLabel.Text = "EVENT LOG: " .. file end
-        print("[GALAXIS EVENTS] Log file: " .. file)
-        return true
-    end
-    local function flushEvents()
-        if writing or (#queue == 0 and dropped == 0) then return end
-        writing = true
-        local batch, lost = queue, dropped
-        queue, dropped = {}, 0
-        local warningRow = ""
-        if lost > 0 then
-            warningRow = table.concat({
-                os.date("%Y-%m-%d %H:%M:%S"), field(job), "WARNING",
-                "Queue overflow", "Event logger", "-", tostring(lost) .. " rows dropped", "-"
-            }, "\t") .. "\n"
-        end
-        local chunk = warningRow .. table.concat(batch)
-        local ok, err = true, nil
-        if not ready or fileSize + #chunk > MAX_BYTES then ok, err = openLog() end
-        if ok then
-            ok, err = false, "appendfile unavailable"
-            if type(appendfile) == "function" then
-                ok, err = pcall(appendfile, file, chunk)
-            end
-            if not ok and type(readfile) == "function" and type(writefile) == "function" then
-                local readOK, old = pcall(readfile, file)
-                if readOK and type(old) == "string" and #old <= MAX_BYTES then
-                    ok, err = pcall(writefile, file, old .. chunk)
-                end
-            end
-        end
-        if ok then
-            fileSize = fileSize + #chunk
-            S.eventLogError = nil
-            if S.eventLogFileLabel then S.eventLogFileLabel.Text = "EVENT LOG: " .. file end
-        else
-            -- Bounded retry queue even if executor file I/O fails repeatedly.
-            for _, line in ipairs(queue) do batch[#batch+1] = line end
-            local excess = math.max(0, #batch - MAX_QUEUE)
-            local retry = {}
-            for i = excess + 1, #batch do retry[#retry+1] = batch[i] end
-            queue = retry
-            dropped = dropped + excess + lost
-            S.eventLogError = tostring(err)
-            if S.eventLogFileLabel then S.eventLogFileLabel.Text = "EVENT LOG: WRITE ERROR" end
-            outputWarning("event-log-write", "[GALAXIS EVENTS] Write failed:", err)
-        end
-        writing = false
-    end
-    -- Interpret only explicit clock/number strings as timers. Keep other
-    -- values (e.g. "Ready" or "3/6" Nomad progress) as raw observations.
-    local function seconds(v)
-        if type(v) == "number" then return v end
-        if type(v) ~= "string" then return nil end
-        local t = v:match("^%s*(.-)%s*$")
-        local h, m, s = t:match("^(%d+):(%d%d):(%d%d)$")
-        if h then return tonumber(h)*3600 + tonumber(m)*60 + tonumber(s) end
-        m, s = t:match("^(%d+):(%d%d)$")
-        if m then return tonumber(m)*60 + tonumber(s) end
-        local n = t:match("^(%d+)%s*[sS]$") or t:match("^(%d+)$")
-        return tonumber(n)
-    end
-    local function timerName(name)
-        local k = normalized(name)
-        return k:find("timer", 1, true) ~= nil or k:find("cooldown", 1, true) ~= nil
-            or k:find("remaining", 1, true) ~= nil or k:find("expires", 1, true) ~= nil
-            or k:find("readyat", 1, true) ~= nil or k:find("endtime", 1, true) ~= nil
-    end
-    local function observe(key, label, source, value, mode, seen)
-        if seen then seen[key] = true end
-        local old = state[key]
-        if value == nil then
-            if old then
-                row("UNOBSERVED", label, source, old.value, nil)
-                state[key] = nil
-            end
-            return
-        end
-        local now = os.clock()
-        if not old then
-            state[key] = {value=value, label=label, source=source, mode=mode,
-                activeAt=value == true and now or nil}
-            row("INITIAL", label, source, nil, value)
-            return
-        end
-        if old.value == value then return end
-        local prev = old.value
-        old.value = value
-        if mode == "ui" then
-            row(value == true and "UI_SHOWN" or "UI_HIDDEN", label, source, prev, value)
-        elseif mode == "timer" then
-            local a, b = seconds(prev), seconds(value)
-            if a and b then
-                if a <= 0 and b > 0 then
-                    row("TIMER_STARTED", label, source, prev, value)
-                elseif a > 0 and b <= 0 then
-                    row("TIMER_ZERO", label, source, prev, value)
-                elseif b > a + 2 then
-                    row("TIMER_RESET_OR_EXTENDED", label, source, prev, value)
-                end
-                -- Normal countdown ticks are intentionally not logged.
-            else
-                row("TIMER_TEXT_CHANGED", label, source, prev, value)
-            end
-        elseif type(value) == "boolean" and type(prev) == "boolean" then
-            if value then
-                old.activeAt = now
-                row("ON", label, source, prev, value)
-            else
-                row("OFF", label, source, prev, value,
-                    old.activeAt and math.floor(now-old.activeAt) or nil)
-                old.activeAt = nil
-            end
-        else
-            row("VALUE_CHANGED", label, source, prev, value)
-        end
-    end
-    local function attr(root, name, value, seen)
-        local path = root:GetFullName()
-        local key = path .. "@" .. name
-        observe(key, name, key, value, timerName(name) and "timer" or "value", seen)
-    end
-    local function attributes(root, seen, scoped)
-        if not root then return end
-        for name, value in pairs(root:GetAttributes()) do
-            if relevant(name) or (scoped and (timerName(name) or normalized(name) == "active"
-                or normalized(name) == "enabled" or normalized(name) == "stacks"
-                or normalized(name) == "progress")) then
-                attr(root, name, value, seen)
-            end
-        end
-    end
-    local function valueChild(child, seen)
-        if child:IsA("ValueBase") and relevant(child.Name) then
-            local path = child:GetFullName()
-            observe(path, child.Name, path, child.Value,
-                timerName(child.Name) and "timer" or "value", seen)
-        end
-    end
-    local function uiText(child, label, mode, seen)
-        if not child then return end
-        local value = nil
-        if child:IsA("TextLabel") or child:IsA("TextButton") or child:IsA("TextBox") then
-            value = child.Text
-        elseif child:IsA("ValueBase") then
-            value = child.Value
-        end
-        if value ~= nil then
-            local path = child:GetFullName()
-            observe(path .. "#text", label, path, value, mode, seen)
-        end
-    end
-    local function sample()
-        local seen = {}
-        attributes(W, seen)
-        attributes(P, seen)
-        attributes(lighting, seen)
-        local stats = P:FindFirstChild("Stats")
-        if stats then
-            attributes(stats, seen)
-            for i, child in ipairs(stats:GetChildren()) do
-                if i > 100 then break end
-                valueChild(child, seen)
-            end
-        end
-        -- Only this small replicated event folder, never Workspace descendants.
-        local map = W:FindFirstChild("Map")
-        local eventStuff = map and map:FindFirstChild("EventStuff")
-        if eventStuff then
-            attributes(eventStuff, seen)
-            for i, child in ipairs(eventStuff:GetChildren()) do
-                if i > 100 then break end
-                valueChild(child, seen)
-                if relevant(child.Name) then
-                    attributes(child, seen, true)
-                end
-            end
-        end
-        -- The prior discovery confirmed MainUI.Boosts.Nomad's Compass.Timer.
-        -- Monitor all direct Boosts entries for new/unknown effects too.
-        local gui = P:FindFirstChild("PlayerGui")
-        local main = gui and gui:FindFirstChild("MainUI")
-        local boosts = main and main:FindFirstChild("Boosts")
-        if boosts then
-            for i, boost in ipairs(boosts:GetChildren()) do
-                if i > 70 then break end
-                if boost:IsA("GuiObject") then
-                    local path = boost:GetFullName()
-                    if relevant(boost.Name) or boost:FindFirstChild("Timer") then
-                        observe(path .. "#visible", boost.Name, path .. ".Visible", boost.Visible, "ui", seen)
-                        attributes(boost, seen, true)
-                        uiText(boost:FindFirstChild("Timer"), boost.Name .. " timer", "timer", seen)
-                        for _, name in ipairs({"Stacks", "Count", "Progress", "Fill", "Amount", "BoostName"}) do
-                            uiText(boost:FindFirstChild(name), boost.Name .. " " .. name, "value", seen)
-                        end
-                    end
-                end
-            end
-        end
-        -- Removed attributes/GUI objects are unobserved, not a proven expiration.
-        for key, old in pairs(state) do
-            if not seen[key] then observe(key, old.label, old.source, nil, old.mode) end
-        end
-    end
-    local function sampleSafely()
-        local ok, err = pcall(sample)
-        if not ok then
-            outputWarning("event-log-sample", "[GALAXIS EVENTS] Read failed:", err)
-        end
-    end
-    -- Immediate changes to replicated flags; one connection each, not one
-    -- per attribute. The bounded one-second sample also picks up UI changes.
-    for _, root in ipairs({W, P, lighting}) do
-        bind(root.AttributeChanged, function(name)
-            if enabled and not stopped and S.alive and relevant(name) then
-                attr(root, name, root:GetAttribute(name))
-            end
-        end)
-    end
-    S.eventLogFile = "(initializing)"
-    S.setEventLogging = function(value)
-        if stopped or not S.alive then return false,"Hub closed" end
-        if enabled == value then return true,S.eventLogFile end
-        enabled = value
-        refreshEventControls()
-        if enabled then
-            -- A fresh snapshot avoids pretending we observed changes while OFF.
-            state = {}
-            row("LOGGER_ENABLED", "Event logger", "Beta", nil, "Resumed")
-            sampleSafely()
-        else
-            row("LOGGER_DISABLED", "Event logger", "Beta", nil, "Paused")
-            state = {}
-        end
-        flushEvents()
-        return true,S.eventLogFile
-    end
-    S.stopEventLogger = function()
-        if stopped then return end
-        stopped = true
-        enabled = false
-        refreshEventControls()
-        row("SESSION_END", "Event logger", "Beta", nil, "Closed")
-        flushEvents()
-    end
-    row("SESSION_START", "Event logger", "Beta", nil, "Read-only; timers are observations")
-    sampleSafely()
-    flushEvents()
-    task.spawn(function()
-        local nextFlush = os.clock() + 3
-        while S.alive and not stopped do
-            task.wait(1)
-            if not S.alive or stopped then break end
-            if enabled then sampleSafely() end
-            if os.clock() >= nextFlush then
-                flushEvents()
-                nextFlush = os.clock() + 3
-            end
-        end
-        -- If the GUI closed during a yielding write, flush the queued end row.
-        flushEvents()
-    end)
-end
