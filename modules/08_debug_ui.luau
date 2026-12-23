@@ -2,20 +2,20 @@
 -- Loaded by beta.luau into the shared Galaxis environment.
 S.liveTitle=label("DEBUG  /  LOGGERS",14,9,312,26,12,FG)
 relocate(S.liveTitle,livePage,14,9)
-S.liveStatus=label("Event logging and mineral logging are independent. Switch event logging here; use the FARM tab for mineral logging.",14,42,312,66,11,FG)
+S.liveStatus=label("Pan bonuses are recorded in the mineral log. Enable mineral logging on the FARM tab; switch bonus snapshots here.",14,42,312,66,11,FG)
 relocate(S.liveStatus,livePage,14,42)
 S.liveStatus.TextWrapped=true
 S.liveStatus.TextYAlignment=Enum.TextYAlignment.Top
-S.eventLoggerButton=button("EVENT LOG: "..(S.eventLoggingEnabled and "ON" or "OFF"),14,116,312,36,livePage)
+S.eventLoggerButton=button("PAN BONUSES: "..(S.eventLoggingEnabled and "ON" or "OFF"),14,116,312,36,livePage)
 bind(S.eventLoggerButton.MouseButton1Click,function()
     local ok,detail=S.setEventLogging(not S.eventLoggingEnabled)
     if ok then
-        S.liveInfo.Text=S.eventLoggingEnabled and "Event logger ON." or "Event logger OFF."
+        S.liveInfo.Text=S.eventLoggingEnabled and "Pan bonus snapshots ON." or "Pan bonus snapshots OFF."
     else
-        S.liveInfo.Text="Event logger FAILED: "..tostring(detail)
+        S.liveInfo.Text="Pan bonus toggle FAILED: "..tostring(detail)
     end
 end)
-S.liveFileLabel=label("EVENT LOG: "..(S.eventLogError and "WRITE ERROR" or tostring(S.eventLogFile)),14,163,312,53,10,MUTED)
+S.liveFileLabel=label("PAN BONUSES: Included in mineral log",14,163,312,53,10,MUTED)
 S.eventLogFileLabel=S.liveFileLabel
 relocate(S.liveFileLabel,livePage,14,163)
 S.liveFileLabel.TextWrapped=true
@@ -36,7 +36,7 @@ bind(S.liveCopyButton.MouseButton1Click,function()
         "PERFORMANCE: FPS %.1f | average frame %.1fms | Auto mode %s\n",
         S.perfFPS or 0,S.perfFrameMs or 0,
         S.running and (S.dredge and "DREDGE" or "FARM") or "OFF")..
-        S.diagReport().."\nEVENT LOG: "..tostring(S.eventLogFile)..
+        S.diagReport().."\nPAN BONUSES: "..tostring(S.eventLogFile)..
         (S.eventLogError and (" | Error: "..S.eventLogError) or "").."\n--- LIVE DEBUG RECENT ---\n"..
         table.concat(S.liveDebugRecent)
     local copied=false
