@@ -1,12 +1,13 @@
 -- Galaxis module: 08_debug_ui.luau
 -- Loaded by beta.luau into the shared Galaxis environment.
-S.liveTitle=label("LIVE DEBUG  /  DISABLED",14,9,312,26,12,FG)
+S.liveTitle=label("LIVE DEBUG  /  EVENT LOG",14,9,312,26,12,FG)
 relocate(S.liveTitle,livePage,14,9)
-S.liveStatus=label("Automatic diagnostics are disabled.",14,42,312,222,11,FG)
+S.liveStatus=label("Read-only event logging is independent of disabled automatic diagnostics. Check the event TXT for effects, flags, and timers.",14,42,312,222,11,FG)
 relocate(S.liveStatus,livePage,14,42)
 S.liveStatus.TextWrapped=true
 S.liveStatus.TextYAlignment=Enum.TextYAlignment.Top
-S.liveFileLabel=label("TXT: "..S.liveDebugFile,14,269,312,34,10,MUTED)
+S.liveFileLabel=label("EVENT LOG: "..(S.eventLogError and "WRITE ERROR" or tostring(S.eventLogFile)),14,269,312,34,10,MUTED)
+S.eventLogFileLabel=S.liveFileLabel
 relocate(S.liveFileLabel,livePage,14,269)
 S.liveFileLabel.TextWrapped=true
 S.liveCopyButton=button("COPY LIVE DEBUG REPORT",14,314,312,36,livePage)
@@ -25,7 +26,8 @@ bind(S.liveCopyButton.MouseButton1Click,function()
         "PERFORMANCE: FPS %.1f | average frame %.1fms | Auto mode %s\n",
         S.perfFPS or 0,S.perfFrameMs or 0,
         S.running and (S.dredge and "DREDGE" or "FARM") or "OFF")..
-        S.diagReport().."\n--- LIVE DEBUG RECENT ---\n"..
+        S.diagReport().."\nEVENT LOG: "..tostring(S.eventLogFile)..
+        (S.eventLogError and (" | Error: "..S.eventLogError) or "").."\n--- LIVE DEBUG RECENT ---\n"..
         table.concat(S.liveDebugRecent)
     local copied=false
     if type(setclipboard)=="function" then copied=pcall(setclipboard,report) end
@@ -146,6 +148,7 @@ end
     if not S.alive then return end
     stop()
     stopLogger()
+    if S.stopEventLogger then S.stopEventLogger() end
     S.traceAction("TRACE_CLOSE","Hub closing; remaining trace will flush")
     S.liveDebugRecord("CLOSE",S.liveDebugDetails())
     S.flushLiveDebug()
