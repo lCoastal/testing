@@ -35,7 +35,7 @@ local function context(zone, mineral, available)
                 or name:find("rain",1,true) or name:find("buff",1,true) or name:find("boost",1,true)
                 or name:find("meteor",1,true) or name:find("nomad",1,true) or name:find("candy",1,true)
                 or name:find("ornament",1,true) or name:find("night",1,true) or name:find("weather",1,true)
-            if relevant and not (all and k=="Luck") and (type(v)=="number" or type(v)=="boolean" or type(v)=="string") then
+            if relevant and name~="luck" and not name:find("maximumluck",1,true) and not name:find("luckcap",1,true) and (type(v)=="number" or type(v)=="boolean" or type(v)=="string") then
                 if not all and type(v)=="number" and (name:find("timer",1,true) or name:find("remaining",1,true)) then
                     v=v>0
                 end
