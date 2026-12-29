@@ -130,7 +130,21 @@ function S.pickAdaptiveCap(zone,group,baseline,available)
     -- Represent uncapped as a real candidate only when it stays within
     -- the Item Farming build's 25k limit, otherwise retain its baseline.
     if not low or available<=25000 then allowed[#allowed+1]=math.huge end
+    local function capKeyFor(v) return v==math.huge and "NONE" or tostring(v) end
     local center=baseline or math.huge
+    -- Once a neighbor has enough evidence, use it as the next center and
+    -- explore one additional step in either direction on future visits.
+    local baseArm=entry.arms[capKeyFor(center)]
+    if baseArm and baseArm.n>=MIN_PANS and baseArm.seconds>0 then
+        local best=baseArm.hits/baseArm.seconds
+        for _,v in ipairs(allowed) do
+            local a=entry.arms[capKeyFor(v)]
+            if a and a.n>=MIN_PANS and a.hits>=MIN_HITS and a.seconds>0 then
+                local rate=a.hits/a.seconds
+                if rate>best*1.10 then center=v;best=rate end
+            end
+        end
+    end
     local nearest
     for i,v in ipairs(allowed) do if v==center then nearest=i;break end end
     if not nearest then S.adaptiveTrialSkipped=true;return baseline end
