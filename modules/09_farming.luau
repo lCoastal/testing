@@ -363,10 +363,17 @@ end)
             if not valid(id) then return end
             continue
         end
-        if S.dredge and not dredgeCycle(id) then
-            if not valid(id) then return end
-            if not pause(.3,id) then return end
-            continue
+        if S.dredge then
+            local beforeRevision=S.buildRevision or 0
+            local ready=dredgeCycle(id)
+            if (S.buildRevision or 0)~=beforeRevision then
+                return "BUILD_SWITCHED"
+            end
+            if not ready then
+                if not valid(id) then return end
+                if not pause(.3,id) then return end
+                continue
+            end
         end
         -- An individual Dredge Collect task may have completed during
         -- the last pan. Handoff BEFORE starting the next dig/pan cycle.
