@@ -2214,7 +2214,7 @@ end
     if not S.dredgeUncappedLuck then
         S.dredgeUncappedLuck=raw
         dredgeText("Planning from uncapped Luck "..string.format("%.1f",raw))
-    elseif S.dredgeAppliedCap=="NONE" and raw>S.dredgeUncappedLuck*1.01 then
+    elseif S.dredgeAppliedCap=="NONE" then
         S.dredgeUncappedLuck=raw
     end
     local L=math.max(1,S.dredgeUncappedLuck)
@@ -2297,6 +2297,7 @@ end
         S.dredgeBuildReplan=nil
     end
     if not keep then
+        S.adaptiveTrial=nil;S.adaptiveTrialSkipped=nil
         local plan=nil
         if timedPriority and timedPriorityZone then
             local per=math.max(1,.6779*math.max(1,capacityNow)^.56474)
@@ -2421,6 +2422,7 @@ end
         local ok,changed=S.ensureDredgeBuild(S.dredgeGroup,S.dredgeCurrent,id)
         if not ok or changed then return false end
     end
+    if S.prepareAdaptiveCap and not S.prepareAdaptiveCap(S.dredgeGroup,id) then return false end
     local targetZone=baseDrop(S.dredgeCurrent)
     S.dredgeCurrentWork=(fallbackMode and "FALLBACK: " or "")..
         describeDredgeTargets(S.dredgeGroup,need).." @ "..targetZone
@@ -2566,6 +2568,9 @@ end
         end
         S.dredgeCapLastAt=-math.huge -- a new zone needs its optimal cap immediately
         S.activeZone=targetZone
+    end
+    if S.pickAdaptiveCap then
+        S.dredgeTargetCap=S.pickAdaptiveCap(S.dredgeCurrent,S.dredgeGroup,S.dredgeTargetCap,L)
     end
     local capKey=S.dredgeTargetCap and tostring(S.dredgeTargetCap) or "NONE"
     -- Also lock when the previously active cap happens to match the new
