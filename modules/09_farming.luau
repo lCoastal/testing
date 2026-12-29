@@ -227,6 +227,129 @@ end
 -- TURBO / DOUBLE SHAKE CLASSIC FARM: the older, reliable core.
 -- Deliberately no adaptive Pan delays, per-call position corrections,
 -- early movement, automatic tuning, or nested recovery state machine.
+-- Adaptive luck-cap study, stage 1: passive, bounded per-pan samples.
+-- This does not change caps, timings, or the mineral logger.
+local studyQueue={}
+local studyDropped=0
+local studyFile="GalaxisHub_DredgeSamples.jsonl"
+local function studyScalars(obj)
+    local result={}
+    if obj then
+        for k,v in pairs(obj:GetAttributes()) do
+            local t=typeof(v)
+            if t=="number" and v==v and math.abs(v)<math.huge then
+                result[k]=v
+            elseif t=="boolean" or t=="string" then
+                result[k]=v
+            end
+        end
+    end
+    return result
+end
+local function studyContext(r)
+    local stats=studyScalars(P:FindFirstChild("Stats"))
+    local world=game:GetService("Workspace")
+    local map=world:FindFirstChild("Map")
+    local ui=P:FindFirstChild("PlayerGui")
+    local main=ui and ui:FindFirstChild("MainUI")
+    local boosts=main and main:FindFirstChild("Boosts")
+    local names={}
+    if boosts then
+        for _,v in ipairs(boosts:GetChildren()) do
+            if v:IsA("GuiObject") and v.Visible then names[#names+1]=v.Name end
+        end
+    end
+    table.sort(names)
+    local objectives={}
+    for _,q in ipairs(S.dredgeGroup or {}) do
+        if type(q.m)=="string" then objectives[#objectives+1]=q.m end
+    end
+    table.sort(objectives)
+    return {
+        version=game.PlaceVersion,
+        zone=S.dredgeCurrent or S.dredgeAt or "",
+        deposit=tostring(P:GetAttribute("LastDeposit") or ""),
+        cap=S.dredgeAppliedCap or "UNSET",
+        cachedUncappedLuck=S.dredgeUncappedLuck,
+        pan=r.tool.Name,
+        panId=tostring(r.tool:GetAttribute("ItemID") or ""),
+        stats=stats,
+        world=studyScalars(world),
+        events=studyScalars(map and map:FindFirstChild("EventStuff")),
+        boosts=names,
+        objectives=objectives,
+        fallback=S.dredgeFallbackActive==true,
+        turbo=S.turbo==true,
+        doubleShake=S.doubleShake==true
+    }
+end
+local function studyEqual(a,b)
+    for k,v in pairs(a) do if b[k]~=v then return false end end
+    for k,v in pairs(b) do if a[k]~=v then return false end end
+    return true
+end
+local function studyRecord(before,r,elapsed)
+    if not before or not S.dredge then return end
+    local after=studyContext(r)
+    local counts={}
+    for _,name in ipairs(before.objectives) do counts[name]=0 end
+    local observed=0
+    for item in pairs(S.seen or {}) do
+        if typeof(item)=="Instance" then
+            local name=item.Name
+            if counts[name]~=nil then counts[name]+=1 end
+            observed+=1
+        end
+    end
+    -- Completion can precede delayed inventory replication. Keep zero/partial
+    -- observations for auditing, not as confirmed zero-yield trials.
+    local row={
+        schema=1, time=os.time(), cycle=S.cycles, seconds=elapsed,
+        before=before, after=after, observed=observed, minerals=counts,
+        completionEvent=S.completed==true, rewardCounter=S.rewards,
+        stableStats=studyEqual(before.stats,after.stats),
+        stableBoostNames=studyEqual(before.boosts,after.boosts),
+        stableLocation=before.zone==after.zone and before.deposit==after.deposit,
+        droppedBefore=studyDropped
+    }
+    if #studyQueue>=32 then
+        table.remove(studyQueue,1)
+        studyDropped+=1
+    end
+    studyQueue[#studyQueue+1]=row
+end
+-- Batch I/O off the farming path; append only, never read/rewrite a growing log.
+task.spawn(function()
+    while S.alive or #studyQueue>0 do
+        task.wait(5)
+        if #studyQueue>0 then
+            if type(appendfile)~="function" then
+                outputWarning("dredge-study","[GALAXIS] Dredge study: appendfile unavailable")
+                if not S.alive then break end
+                continue
+            end
+            local batch=studyQueue
+            studyQueue={}
+            local lines={}
+            for _,row in ipairs(batch) do
+                local ok,line=pcall(function() return HttpService:JSONEncode(row) end)
+                if ok then lines[#lines+1]=line.."\n" else studyDropped+=1 end
+            end
+            if #lines>0 then
+                local ok,result=pcall(appendfile,studyFile,table.concat(lines))
+                if not ok or result==false then
+                    for i=#batch,1,-1 do
+                        if #studyQueue>=32 then studyDropped+=1
+                        else table.insert(studyQueue,1,batch[i]) end
+                    end
+                    outputWarning("dredge-study","[GALAXIS] Dredge study write failed:",result)
+                    if not S.alive then break end
+                end
+            end
+        end
+    end
+end)
+
       function farming(id,r,target)
     while valid(id) do
         -- The independent Treasure dispatcher can claim the worker
@@ -259,6 +382,11 @@ end
         target=S.capacity() or target
         S.treasurePanCycleActive=true
         local cycleStart=os.clock()
+        local studyBefore=nil
+        if S.dredge then
+            local ok,result=pcall(studyContext,r)
+            if ok then studyBefore=result end
+        end
         S.diagEvent("CYCLE_START","fill="..tostring(fill(r))..
             " target="..tostring(target).." zone="..tostring(S.dredgeAt or S.activeZone))
         show("Digging")
@@ -462,6 +590,10 @@ end
         S.simpleFailures=0
         local total=os.clock()-cycleStart
         S.totalCycleTime+=total
+        if studyBefore then
+            local ok,err=pcall(studyRecord,studyBefore,r,total)
+            if not ok then outputWarning("dredge-study-record","[GALAXIS] Dredge study error:",err) end
+        end
         local recent=S.recentTimes
         recent[#recent+1]=total
         if #recent>10 then table.remove(recent,1) end
