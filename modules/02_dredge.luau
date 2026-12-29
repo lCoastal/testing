@@ -2218,6 +2218,7 @@ end
         S.dredgeUncappedLuck=raw
     end
     local L=math.max(1,S.dredgeUncappedLuck)
+    if S.buildAppliedKey=="Dredge" then S.buildHighLuck=L end
     local need={}
     for _,w in ipairs(wants) do need[w.m]=w.n end
     local timedPriority,timedPriorityZone=nil,nil
