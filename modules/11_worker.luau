@@ -22,6 +22,7 @@
         S.dredgeRestore={dig=S.dig,water=S.water,zone=S.activeZone}
         S.dredge=true;S.dredgeCurrent=nil;S.dredgeGroup=nil
         S.buildAppliedKey=nil;S.dredgeBuildReplan=nil
+        S.buildChoiceSignature=nil;S.buildChoiceKey=nil
         S.treasureAwaitingQuestBoundary=false
         S.treasureDredgeQuestReady=false
         S.treasureTaskReason=nil
