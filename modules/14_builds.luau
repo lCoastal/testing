@@ -136,7 +136,7 @@ function S.chooseDredgeBuild(group,zone)
     end
     local currentCap=S.dredgeTargetCap
     local required=zoneToughness[baseDrop(zone)]
-    if S.buildChoiceKey=="Dredge" and S.buildToughnessFailedSignature~=signature and type(currentCap)=="number" and currentCap<=25000 and required and required<=10 then
+    if not S.adaptiveTrial and S.buildChoiceKey=="Dredge" and S.buildToughnessFailedSignature~=signature and type(currentCap)=="number" and currentCap<=25000 and required and required<=10 then
         S.buildChoiceKey="Item Farming"
     end
     return S.buildChoiceKey,S.buildChoiceKey=="Item Farming" and itemBuild or highBuild
@@ -169,6 +169,7 @@ function S.ensureDredgeBuild(group,zone,id)
         return false,false
     end
     S.buildAppliedKey=key
+    S.adaptiveTrial=nil;S.adaptiveTrialSkipped=nil
     local stats=P:FindFirstChild("Stats")
     local toughness=stats and tonumber(stats:GetAttribute("Toughness"))
     if key=="Item Farming" and required and (not toughness or toughness<required) then
