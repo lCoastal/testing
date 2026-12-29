@@ -389,6 +389,11 @@ end)
         target=S.capacity() or target
         S.treasurePanCycleActive=true
         local cycleStart=os.clock()
+        local adaptiveBefore=nil
+        if S.dredge and S.adaptivePanStart then
+            local ok,value=pcall(S.adaptivePanStart)
+            if ok then adaptiveBefore=value end
+        end
         local studyBefore=nil
         if S.dredge and E.GalaxisDredgeStudy==true then
             local ok,result=pcall(studyContext,r)
@@ -597,6 +602,10 @@ end)
         S.simpleFailures=0
         local total=os.clock()-cycleStart
         S.totalCycleTime+=total
+        if adaptiveBefore and S.adaptivePanDone then
+            local ok,err=pcall(S.adaptivePanDone,adaptiveBefore,total)
+            if not ok then outputWarning("adaptive-cap",tostring(err)) end
+        end
         if studyBefore then
             local ok,err=pcall(studyRecord,studyBefore,r,total)
             if not ok then outputWarning("dredge-study-record","[GALAXIS] Dredge study error:",err) end
