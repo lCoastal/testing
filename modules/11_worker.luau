@@ -23,6 +23,7 @@
         S.dredge=true;S.dredgeCurrent=nil;S.dredgeGroup=nil
         S.buildAppliedKey=nil;S.dredgeBuildReplan=nil
         S.buildChoiceSignature=nil;S.buildChoiceKey=nil
+        S.adaptiveTrial=nil;S.adaptiveTrialSkipped=nil
         S.treasureAwaitingQuestBoundary=false
         S.treasureDredgeQuestReady=false
         S.treasureTaskReason=nil
