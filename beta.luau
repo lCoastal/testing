@@ -1,21 +1,18 @@
 -- GALAXIS HUB | MODULAR BETA LOADER
 -- Execute this file only. Feature code lives in /modules and shares one isolated environment.
-local BASE = "https://raw.githubusercontent.com/lCoastal/testing/main/modules/"
-local CACHE_BUSTER = "20261223-pan-log-buffered-v3"
+local BASE = "https://raw.githubusercontent.com/lCoastal/testing/dredge-lite/modules/"
+local CACHE_BUSTER = "20261230-dredge-lite-study-v1"
 local MODULES = {
     {"01_core.luau", "Core and shared services"},
     {"02_dredge.luau", "Dredge routing and quest engine"},
-    {"03_logger.luau", "Mineral logger"},
+    {"03_logger.luau", "Minimal reward tracking"},
     {"04_ui_foundation.luau", "UI foundation and widgets"},
     {"05_tabs.luau", "Tabs and zone editor"},
-    {"06_pack.luau", "Infinite Pack inspector"},
-    {"07_reforge.luau", "Manual and automatic reforge"},
     {"08_debug_ui.luau", "Debug UI and shutdown"},
     {"09_farming.luau", "Selling and farming helpers"},
     {"10_routes_ui.luau", "Zone controls and route recording"},
     {"11_worker.luau", "Farm worker and input handlers"},
     {"12_treasure.luau", "Automatic Treasure Map routing"},
-    {"13_present_delivery.luau", "Hourly Christmas Present Delivery"},
 }
 local parentEnv = getfenv()
 local sharedEnv = setmetatable({}, {__index = parentEnv})
