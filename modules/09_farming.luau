@@ -66,7 +66,7 @@ end
 
 -- Present Rain uses landed models in workspace.PresentRainLocal.
 -- Run on the EXISTING farm coroutine, never a competing movement loop.
-S.presentEnabled=true
+S.presentEnabled=false
 S.presentBusy=false
 S.presentRadius=150
 S.presentIgnored=setmetatable({}, {__mode="k"})
@@ -383,7 +383,7 @@ end)
         S.treasurePanCycleActive=true
         local cycleStart=os.clock()
         local studyBefore=nil
-        if S.dredge then
+        if S.dredge and E.GalaxisDredgeStudy~=false then
             local ok,result=pcall(studyContext,r)
             if ok then studyBefore=result end
         end
