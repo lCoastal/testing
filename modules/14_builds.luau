@@ -99,14 +99,10 @@ end
 S.applyDredgeBuild=function(profile) return applyBuild(profile,nil) end
 E.GalaxisApplyBuild=S.applyDredgeBuild
 
--- User-defined profiles. Starcrusher is the only toughness-10 shovel in
--- the Dec 26 dump; override if a renamed/new Gingerbread shovel is confirmed.
-local itemBuild={equipment="Item Farming",museum=4,pan="266",shovel=E.GalaxisItemFarmingShovel or "Starcrusher"}
+-- User-defined profiles. Candy Cane Shovel reaches toughness 10 with
+-- the trinket saved to the Gingerbread Pan, as confirmed by the user.
+local itemBuild={equipment="Item Farming",museum=4,pan="266",shovel="Candy Cane Shovel"}
 local highBuild={equipment="Dredge",museum=3,pan="510",shovel="Pharaoh's Shovel"}
-local lowMinerals={}
-for name in string.gmatch("Amethyst|Blue Ice|Copper|Gold|Obsidian|Pearl|Platinum|Pyrite|Seashell|Silver|Coral|Electrum|Glowberry|Malachite|Neodymium|Nickel|Rock Candy|Sapphire|Smoky Quartz|Tinsel Quartz|Titanium|Topaz|Zircon|Amber|Azuralite|Candy Cane|Diopside|Glacial Quartz|Gloomberry|Jade|Lapis Lazuli|Meteoric Iron|Natron Salt|Onyx|Peridot|Pyrelith|Ruby|Sandsteel|Silver Clamshell","[^|]+") do
-    lowMinerals[name]=true
-end
 local zoneToughness={
     ["Timelocked Sanctuary"]=8,["Rubble Creek Deposits"]=2,["Rubble Creek Sands"]=1,
     ["Rubble Creek"]=1,["Rotwood Swamp"]=7,["Deeproot Spring"]=6,["Fungal Marsh"]=7,
@@ -120,14 +116,35 @@ local zoneToughness={
     ["Crystal Cavern River"]=4,["Volcanic Springs"]=5,["Windswept Beach"]=4,["Astral Caverns"]=10
 }
 function S.chooseDredgeBuild(group,zone)
-    local limit=itemBuild.shovel=="Candy Cane Shovel" and 9 or 10
-    local low=zoneToughness[baseDrop(zone)]~=nil and zoneToughness[baseDrop(zone)]<=limit and #group>0
-    for _,q in ipairs(group) do if not lowMinerals[q.m] then low=false end end
-    return low and "Item Farming" or "Dredge",low and itemBuild or highBuild
+    local names={}
+    for _,q in ipairs(group) do names[#names+1]=q.m end
+    table.sort(names)
+    local signature=zone.."|"..table.concat(names,"|")
+    if S.buildChoiceSignature~=signature then
+        local planned=S.dredgeTargetCap
+        -- Re-evaluate the cap using the last measured Dredge luck when
+        -- planning from Item Farming's much lower available luck.
+        if S.buildAppliedKey=="Item Farming" and S.buildHighLuck and not (#group==1 and group[1].m=="Firefly Stone") then
+            local reference=groupBest(group,{zone},S.buildHighLuck,1)
+            if reference then planned=reference.cap end
+        end
+        local toughness=zoneToughness[baseDrop(zone)]
+        local low=type(planned)=="number" and planned<=25000 and toughness~=nil and toughness<=10
+        S.buildChoiceSignature=signature
+        S.buildChoiceKey=low and "Item Farming" or "Dredge"
+    end
+    return S.buildChoiceKey,S.buildChoiceKey=="Item Farming" and itemBuild or highBuild
 end
 function S.ensureDredgeBuild(group,zone,id)
     if E.GalaxisAutoBuilds==false then return true,false end
     local key,profile=S.chooseDredgeBuild(group,zone)
+    local required=zoneToughness[baseDrop(zone)]
+    local stats=P:FindFirstChild("Stats")
+    local toughness=stats and tonumber(stats:GetAttribute("Toughness"))
+    if key=="Item Farming" and S.buildAppliedKey==key and required and (not toughness or toughness<required) then
+        key,profile="Dredge",highBuild
+        S.buildChoiceKey=key
+    end
     if S.buildAppliedKey==key then return true,false end
     dredgeText("Switching build: "..key)
     local ok,report=applyBuild(profile,id)
@@ -145,6 +162,15 @@ function S.ensureDredgeBuild(group,zone,id)
         return false,false
     end
     S.buildAppliedKey=key
+    local stats=P:FindFirstChild("Stats")
+    local toughness=stats and tonumber(stats:GetAttribute("Toughness"))
+    if key=="Item Farming" and required and (not toughness or toughness<required) then
+        S.buildChoiceKey="Dredge"
+        S.diagEvent("BUILD_TOUGHNESS_FALLBACK","Item Farming has "..tostring(toughness).." versus required "..required)
+    elseif key=="Dredge" and required and (not toughness or toughness<required) then
+        stop();dredgeText("Dredge build lacks deposit toughness")
+        return false,false
+    end
     S.buildRevision=(S.buildRevision or 0)+1
     S.dredgeAppliedCap="NONE"
     S.dredgeUncappedLuck=nil
