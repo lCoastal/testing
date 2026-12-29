@@ -355,7 +355,8 @@ end
       function timedRareObjective(wants)
     local priority={
         {mineral="Eternium",zone="Timelocked Sanctuary"},
-        {mineral="Dinosaur Skull",zone="Infernal Heart"}
+        {mineral="Dinosaur Skull",zone="Infernal Heart"},
+        {mineral="Firefly Stone",zone="Timelocked Sanctuary"}
     }
     for _,special in ipairs(priority) do
         if openNow(special.zone) and eligible(special.zone,5) then
