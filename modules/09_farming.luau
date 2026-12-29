@@ -383,7 +383,7 @@ end)
         S.treasurePanCycleActive=true
         local cycleStart=os.clock()
         local studyBefore=nil
-        if S.dredge and E.GalaxisDredgeStudy~=false then
+        if S.dredge and E.GalaxisDredgeStudy==true then
             local ok,result=pcall(studyContext,r)
             if ok then studyBefore=result end
         end
