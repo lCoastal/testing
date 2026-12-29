@@ -2570,7 +2570,11 @@ end
         S.activeZone=targetZone
     end
     if S.pickAdaptiveCap then
-        S.dredgeTargetCap=S.pickAdaptiveCap(S.dredgeCurrent,S.dredgeGroup,S.dredgeTargetCap,L)
+        local ok,chosen=pcall(S.pickAdaptiveCap,S.dredgeCurrent,S.dredgeGroup,S.dredgeTargetCap,L)
+        if ok then S.dredgeTargetCap=chosen else
+            S.adaptiveTrialSkipped=true
+            outputWarning("adaptive-plan",tostring(chosen))
+        end
     end
     local capKey=S.dredgeTargetCap and tostring(S.dredgeTargetCap) or "NONE"
     -- Also lock when the previously active cap happens to match the new
