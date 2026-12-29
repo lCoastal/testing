@@ -47,12 +47,13 @@ end
     local width,height=wide and 700 or 340,wide and 620 or 540
     W.Size=UDim2.fromOffset(width,height)
     W.Position=UDim2.new(.5,-math.floor(width/2),.5,-math.floor(height/2))
-    local cell=(width-8)/#TAB_NAMES
+    local cell=(width-8)/2
     for i,pageFrame in ipairs(TAB_PAGES) do
         pageFrame.Visible=i==n
-        tabButtons[i].Position=UDim2.fromOffset(math.floor(4+(i-1)*cell),36)
+        tabButtons[i].Visible=(i==2 or i==3)
+        tabButtons[i].Position=UDim2.fromOffset(math.floor(4+(i-2)*cell),36)
         tabButtons[i].Size=UDim2.fromOffset(math.floor(cell-2),32)
-        tabButtons[i].TextSize=wide and 10 or (i==2 and 7 or 8)
+        tabButtons[i].TextSize=12
         tabButtons[i].BackgroundColor3=i==n and Color3.fromRGB(70,74,83) or PANEL
         tabButtons[i].TextColor3=i==n and FG or MUTED
     end
@@ -61,7 +62,7 @@ for i,tab in ipairs(tabButtons) do
     local index=i
     bind(tab.MouseButton1Click,function() openTab(index) end)
 end
-openTab(1)
+openTab(2)
       function relocate(widget,parent,x,y)
     widget.Parent=parent
     widget.Position=UDim2.fromOffset(x,y)
@@ -295,7 +296,7 @@ end
 
 -- DREDGE + MAPS: one screen, no scrolling. Left column is Dredge;
 -- the Treasure module draws its controls in the right column.
-S.dredgeSectionTitle=label("1  /  AUTO DREDGE",14,4,312,23,13,FG)
+S.dredgeSectionTitle=label("AUTO DREDGE",14,4,312,23,13,FG)
 relocate(S.dredgeSectionTitle,dredgePage,14,4)
 relocate(dredgeButton,dredgePage,14,29)
 dredgeButton.Size=UDim2.fromOffset(312,38)
@@ -415,3 +416,15 @@ end)
 
 -- Treasure controls are created by 12_treasure.luau underneath
 -- the Dredge section in this same scrolling page.
+
+-- Dredge Lite: keep global farming toggles where Dredge users can reach them.
+relocate(S.antiAfkButton,dredgePage,14,508)
+S.antiAfkButton.Size=UDim2.fromOffset(100,30)
+S.antiAfkButton.TextSize=10
+relocate(S.turboButton,dredgePage,120,508)
+S.turboButton.Size=UDim2.fromOffset(96,30)
+S.turboButton.TextSize=10
+relocate(S.doubleShakeButton,dredgePage,222,508)
+S.doubleShakeButton.Size=UDim2.fromOffset(104,30)
+S.doubleShakeButton.TextSize=9
+openTab(2)
