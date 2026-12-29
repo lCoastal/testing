@@ -132,6 +132,12 @@ function S.chooseDredgeBuild(group,zone)
         local low=type(planned)=="number" and planned<=25000 and toughness~=nil and toughness<=10
         S.buildChoiceSignature=signature
         S.buildChoiceKey=low and "Item Farming" or "Dredge"
+        S.buildToughnessFailedSignature=nil
+    end
+    local currentCap=S.dredgeTargetCap
+    local required=zoneToughness[baseDrop(zone)]
+    if S.buildChoiceKey=="Dredge" and S.buildToughnessFailedSignature~=signature and type(currentCap)=="number" and currentCap<=25000 and required and required<=10 then
+        S.buildChoiceKey="Item Farming"
     end
     return S.buildChoiceKey,S.buildChoiceKey=="Item Farming" and itemBuild or highBuild
 end
@@ -144,6 +150,7 @@ function S.ensureDredgeBuild(group,zone,id)
     if key=="Item Farming" and S.buildAppliedKey==key and required and (not toughness or toughness<required) then
         key,profile="Dredge",highBuild
         S.buildChoiceKey=key
+        S.buildToughnessFailedSignature=S.buildChoiceSignature
     end
     if S.buildAppliedKey==key then return true,false end
     dredgeText("Switching build: "..key)
@@ -166,6 +173,7 @@ function S.ensureDredgeBuild(group,zone,id)
     local toughness=stats and tonumber(stats:GetAttribute("Toughness"))
     if key=="Item Farming" and required and (not toughness or toughness<required) then
         S.buildChoiceKey="Dredge"
+        S.buildToughnessFailedSignature=S.buildChoiceSignature
         S.diagEvent("BUILD_TOUGHNESS_FALLBACK","Item Farming has "..tostring(toughness).." versus required "..required)
     elseif key=="Dredge" and required and (not toughness or toughness<required) then
         stop();dredgeText("Dredge build lacks deposit toughness")
