@@ -21,6 +21,7 @@
         if type(getsenv)~="function" then dredgeText("Executor requires getsenv");return end
         S.dredgeRestore={dig=S.dig,water=S.water,zone=S.activeZone}
         S.dredge=true;S.dredgeCurrent=nil;S.dredgeGroup=nil
+        S.buildAppliedKey=nil;S.dredgeBuildReplan=nil
         S.treasureAwaitingQuestBoundary=false
         S.treasureDredgeQuestReady=false
         S.treasureTaskReason=nil
@@ -181,6 +182,11 @@
                 S.completion=nil
             end
             S.waiting=false
+
+            if valid(id) and reason=="BUILD_SWITCHED" then
+                S.simpleFailures=0
+                continue
+            end
 
             if valid(id) and reason=="TREASURE_REQUESTED" then
                 if S.treasureCycle then
