@@ -1,6 +1,7 @@
 -- Galaxis module: 11_worker.luau
 -- Loaded by beta.luau into the shared Galaxis environment.
       function startWorker(asDredge)
+    if S.buildBusy then show("Wait for build switch to finish");return end
     if S.deliveryStandalone then
         show("Stop Auto Present Delivery first; its route is active")
         return
