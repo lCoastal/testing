@@ -98,7 +98,7 @@ local function eligible(group)
     return active() and #group==1 and group[1].m~="Firefly Stone"
 end
 function S.prepareAdaptiveCap(group,id)
-    if not eligible(group) or S.adaptiveTrial then return true end
+    if not eligible(group) or S.adaptiveTrial or S.adaptiveTrialSkipped then return true end
     if S.dredgeAppliedCap=="NONE" or S.dredgeAppliedCap=="UNSET" then return true end
     local rem=RS:FindFirstChild("Remotes")
     local settings=rem and rem:FindFirstChild("Settings")
@@ -116,9 +116,10 @@ end
 function S.pickAdaptiveCap(zone,group,baseline,available)
     if not eligible(group) or type(available)~="number" or available<=0 then return baseline end
     if S.adaptiveTrial then return S.adaptiveTrial.cap end
+    if S.adaptiveTrialSkipped then return baseline end
     local mineral=group[1].m
     local key=context(zone,mineral,available)
-    if not key then return baseline end
+    if not key then S.adaptiveTrialSkipped=true;return baseline end
     if baseline and baseline>=available then baseline=nil end
     local entry=getEntry(key)
     local allowed={}
@@ -132,7 +133,7 @@ function S.pickAdaptiveCap(zone,group,baseline,available)
     local center=baseline or math.huge
     local nearest
     for i,v in ipairs(allowed) do if v==center then nearest=i;break end end
-    if not nearest then return baseline end
+    if not nearest then S.adaptiveTrialSkipped=true;return baseline end
     local candidates={allowed[nearest]}
     if nearest>1 then candidates[#candidates+1]=allowed[nearest-1] end
     if nearest<#allowed then candidates[#candidates+1]=allowed[nearest+1] end
@@ -168,7 +169,7 @@ function S.pickAdaptiveCap(zone,group,baseline,available)
     end
     local cap=asCap(chosen)
     local a=row(entry,armKey(cap))
-    if not a then return baseline end
+    if not a then S.adaptiveTrialSkipped=true;return baseline end
     a.visits=(a.visits or 0)+1
     dirty=true
     S.adaptiveTrial={key=key,zone=zone,mineral=mineral,available=available,cap=cap,arm=armKey(cap)}
