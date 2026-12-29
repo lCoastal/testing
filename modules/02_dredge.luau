@@ -2272,6 +2272,29 @@ end
                 " supersedes current "..heldZone)
         end
     end
+    if keep and S.dredgeBuildReplan then
+        local group={}
+        for _,q in ipairs(S.dredgeGroup) do
+            if (need[q.m] or 0)>0 then group[#group+1]={m=q.m,n=need[q.m]} end
+        end
+        local per=math.max(1,.6779*math.max(1,capacityNow)^.56474)
+        local refreshed=groupBest(group,{S.dredgeCurrent},L,per)
+        if refreshed then
+            S.dredgeGroup=refreshed.group
+            S.dredgeTargetCap=refreshed.cap
+            if #group==1 and group[1].m=="Firefly Stone" then S.dredgeTargetCap=100000 end
+            S.dredgePlanLuck=L
+            S.dredgePlanCapacity=capacityNow
+            S.dredgeCapLockedZone=nil
+            S.dredgeCapLockedKey=nil
+            S.dredgePlanText=string.format("Build recalibrated | ~%.0f pans",refreshed.pans)
+        else
+            keep=false
+        end
+        S.dredgeBuildReplan=nil
+    elseif not keep then
+        S.dredgeBuildReplan=nil
+    end
     if not keep then
         local plan=nil
         if timedPriority and timedPriorityZone then
@@ -2392,6 +2415,10 @@ end
         S.dredgeNextStop=plan.stops[2]
         S.dredgePlanCoverage=plan.covered
         S.dredgePlanRequired=plan.needed
+    end
+    if S.ensureDredgeBuild then
+        local ok,changed=S.ensureDredgeBuild(S.dredgeGroup,S.dredgeCurrent,id)
+        if not ok or changed then return false end
     end
     local targetZone=baseDrop(S.dredgeCurrent)
     S.dredgeCurrentWork=(fallbackMode and "FALLBACK: " or "")..
