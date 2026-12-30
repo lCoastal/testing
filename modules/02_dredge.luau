@@ -2231,9 +2231,10 @@ end
     -- caused costly Volcanic Sands / Volcanic Springs / Sandstone trips.
     -- Keep the selected deposit while ALL of its assigned minerals
     -- still need collecting and the deposit remains available.
-    -- As soon as ANY assigned mineral finishes, replan immediately
-    -- (including a new Luck Cap for the remaining mineral in this zone).
+    -- Finishing ONE assigned mineral must not abandon the other assigned
+    -- minerals in the same deposit. Recalculate their cap locally first.
     local keep=false
+    local unfinishedAssigned=nil
     if S.dredgeCurrent and S.dredgeGroup and #S.dredgeGroup>0 then
         local zone=baseDrop(S.dredgeCurrent)
         if openNow(zone) and eligible(S.dredgeCurrent,5) then
@@ -2247,6 +2248,14 @@ end
                 end
             end
             keep=anyRemaining and not completedAssigned
+            if anyRemaining and completedAssigned then
+                unfinishedAssigned={}
+                for _,item in ipairs(S.dredgeGroup) do
+                    if (need[item.m] or 0)>0 then
+                        unfinishedAssigned[#unfinishedAssigned+1]={m=item.m,n=need[item.m]}
+                    end
+                end
+            end
             if keep then
                 -- Update the readout but don't change the chosen zone
                 -- or active cap when Capacity/luck/progress fluctuate.
@@ -2316,7 +2325,59 @@ end
                     " while its timed gate is open")
             end
         end
+        if not plan and not timedPriority and unfinishedAssigned and S.dredgeCurrent then
+            local per=math.max(1,.6779*math.max(1,capacityNow)^.56474)
+            local localStop=groupBest(unfinishedAssigned,{S.dredgeCurrent},L,per)
+            if localStop then
+                local assigned={}
+                for _,q in ipairs(unfinishedAssigned) do assigned[q.m]=true end
+                local others={}
+                for _,q in ipairs(wants) do
+                    if not assigned[q.m] then others[#others+1]=q end
+                end
+                local tail=#others>0 and bestRoute(others,L,capacityNow) or nil
+                plan={stops={localStop},total=localStop.pans,
+                    covered=#unfinishedAssigned,needed=#wants}
+                if tail then
+                    for _,v in ipairs(tail.stops) do plan.stops[#plan.stops+1]=v end
+                    plan.total+=tail.total
+                    plan.covered+=tail.covered
+                end
+                S.diagEvent("DREDGE_LOCAL_REPLAN",
+                    "Finish remaining assigned objectives at "..baseDrop(localStop.z))
+            end
+        end
         if not plan then plan=bestRoute(wants,L,capacityNow) end
+        -- A plan is evaluated by total pans, not by stop order. If a
+        -- remaining stop is already at our current deposit, do it first.
+        -- Also prefer a nearby-equivalent local stop (within the existing
+        -- 15% optimizer tolerance) over travelling away for a small gain.
+        if plan and not timedPriority and not unfinishedAssigned and S.dredgeAt
+            and openNow(S.dredgeAt) then
+            local per=math.max(1,.6779*math.max(1,capacityNow)^.56474)
+            local bestIndex,bestLocal=nil,nil
+            for i,v in ipairs(plan.stops) do
+                if baseDrop(v.z)==S.dredgeAt then
+                    bestIndex,bestLocal=i,v
+                    break
+                end
+            end
+            if not bestIndex and eligible(S.dredgeAt,5) then
+                for i,v in ipairs(plan.stops) do
+                    local candidate=groupBest(v.group,{S.dredgeAt},L,per)
+                    if candidate and candidate.pans<=v.pans*1.15
+                        and (not bestLocal or candidate.pans/v.pans<
+                            bestLocal.pans/plan.stops[bestIndex].pans) then
+                        bestIndex,bestLocal=i,candidate
+                    end
+                end
+            end
+            if bestIndex then
+                local old=table.remove(plan.stops,bestIndex)
+                table.insert(plan.stops,1,bestLocal)
+                plan.total+=bestLocal.pans-old.pans
+            end
+        end
         if (not plan or not plan.stops[1]) and not fallbackMode then
             local fallback=S.getFallbackWants()
             if fallback then
