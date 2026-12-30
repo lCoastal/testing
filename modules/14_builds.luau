@@ -93,7 +93,7 @@ local function applyBuild(profile,id)
     end
     if not ok then report[#report+1]="Stopped: "..tostring(reason) end
     local output=table.concat(report,"\n")
-    print("[GALAXIS BUILD]\n"..output)
+    if not automatic then print("[GALAXIS BUILD]\n"..output) end
     return ok,output
 end
 S.applyDredgeBuild=function(profile) return applyBuild(profile,nil) end
