@@ -2127,7 +2127,136 @@ end
     if not restored then S.diagEvent("ABYSS_PAN_RESTORE_ERROR",tostring(why)) end
     S.abyssFlareBusy=false
 end
+-- Nomad's Compass: use replicated expiry timestamps, never a simulated
+-- timer or guessed stack count. A visit ends only when the game confirms it.
+local function compassDeposits()
+    local raw=P:GetAttribute("CompassDeposits")
+    if type(raw)~="string" then return nil end
+    local ok,rows=pcall(function() return HttpService:JSONDecode(raw) end)
+    if not ok or type(rows)~="table" then return nil end
+    local active={}
+    local now=os.time()
+    for _,row in ipairs(rows) do
+        if type(row)=="table" and type(row[1])=="string" then
+            local expires=tonumber(row[2])
+            if expires and expires>now then
+                active[row[1]]=math.max(active[row[1]] or 0,expires)
+            end
+        end
+    end
+    return active,now
+end
+
+local function compassRouteCost(zone)
+    -- Avoid dangerous, timed or special traversal deposits for optional
+    -- maintenance, even when those zones are enabled for actual quests.
+    if zone=="Timelocked Sanctuary" or zone=="Infernal Heart"
+        or zone=="Rotwood Swamp" or zone=="Abyssal Depth"
+        or zone=="Magma Furnace" or zone=="Fungal Marsh"
+        or zone=="Enchanted Ruins" or not eligible(zone,5) then return nil end
+    local p=S.presets[zone]
+    if not p or not p.route or #p.route==0 then return nil end
+    local folder=S.waypointFolder()
+    local stoneObj=folder and folder:FindFirstChild(p.waypoint or "")
+    local stone=stoneObj and S.getWaypointCF(stoneObj)
+    local dig=S.resolveDredgeDigWater(zone)
+    if not stone or not dig then return nil end
+    local total=0
+    local prev=stone.Position
+    for _,packed in ipairs(p.route) do
+        local cf=S.unpackCF(packed)
+        if not cf then return nil end
+        total+=(cf.Position-prev).Magnitude
+        prev=cf.Position
+    end
+    total+=(dig.Position-prev).Magnitude
+    if p.routeOut and #p.routeOut>0 then
+        prev=dig.Position
+        for _,packed in ipairs(p.routeOut) do
+            local cf=S.unpackCF(packed)
+            if not cf then return nil end
+            total+=(cf.Position-prev).Magnitude
+            prev=cf.Position
+        end
+        total+=(stone.Position-prev).Magnitude
+    else
+        total*=2
+    end
+    return total
+end
+
+local function compassTarget(goal,id,skip)
+    if E.GalaxisNomadCompass==false or skip or S.buildAppliedKey~="Dredge" then
+        S.compassVisit=nil
+        return nil
+    end
+    if os.clock()<(S.compassRetryAt or 0) then return nil end
+    local active,now=compassDeposits()
+    if not active then return nil end
+    local function fresh(zone)
+        return (active[zone] or 0)>now+300
+    end
+    local count,ready=0,0
+    for zone in pairs(active) do
+        count+=1
+        if fresh(zone) then ready+=1 end
+    end
+    local visit=S.compassVisit
+    if visit and (visit.id~=id or (visit.natural and visit.zone~=goal)) then
+        S.compassVisit=nil;visit=nil
+    end
+    if visit and fresh(visit.zone) then
+        S.diagEvent("COMPASS_STACK_CONFIRMED",visit.zone.." | "..ready.."/6 fresh")
+        S.compassVisit=nil;visit=nil
+    end
+    if ready>=6 then S.compassVisit=nil;return nil end
+    if visit then
+        -- Count completed pans, not time spent travelling. Bound the
+        -- attempt in case this pan no longer has the Compass equipped.
+        if S.cycles-visit.cycle>=8 then
+            S.diagEvent("COMPASS_NOT_CONFIRMED",visit.zone)
+            S.compassVisit=nil
+            S.compassRetryAt=os.clock()+600
+            return nil
+        end
+        if visit.natural then return nil end
+        return visit.zone
+    end
+    -- The quest's own deposit is free maintenance. Let its normal pans
+    -- charge a missing stack (only when a slot is open) or refresh it.
+    if not fresh(goal) and (active[goal] or count<6) then
+        S.compassVisit={zone=goal,natural=true,cycle=S.cycles,id=id}
+        return nil
+    end
+    local ranked={}
+    for _,zone in ipairs(ALL_ZONES) do
+        if zone==baseDrop(zone) and zone~=goal and not fresh(zone)
+            and (active[zone] or count<6) then
+            local cost=compassRouteCost(zone)
+            if cost then
+                if zone==S.dredgeAt then cost=0 end
+                ranked[#ranked+1]={zone=zone,cost=cost,expiry=active[zone]}
+            end
+        end
+    end
+    table.sort(ranked,function(a,b)
+        -- Refresh existing stacks before spending time on new ones.
+        if (a.expiry~=nil)~=(b.expiry~=nil) then return a.expiry~=nil end
+        local urgentA=a.expiry and a.expiry-now<=90 or false
+        local urgentB=b.expiry and b.expiry-now<=90 or false
+        if urgentA~=urgentB then return urgentA end
+        if a.cost~=b.cost then return a.cost<b.cost end
+        return a.zone<b.zone
+    end)
+    local chosen=ranked[1]
+    if not chosen then return nil end
+    S.compassVisit={zone=chosen.zone,natural=false,cycle=S.cycles,id=id}
+    S.diagEvent("COMPASS_STACK_VISIT",chosen.zone.." | "..ready.."/6 fresh")
+    return chosen.zone
+end
+
       function dredgeCycle(id)
+    S.compassMaintenanceZone=nil
     if not valid(id) or not S.dredge then return false end
     dredgeHealthWatch()
     if not valid(id) or not S.dredge then return false end
@@ -2484,8 +2613,18 @@ end
         local ok,changed=S.ensureDredgeBuild(S.dredgeGroup,S.dredgeCurrent,id)
         if not ok or changed then return false end
     end
-    if S.prepareAdaptiveCap and not S.prepareAdaptiveCap(S.dredgeGroup,id) then return false end
-    local targetZone=baseDrop(S.dredgeCurrent)
+    local questZone=baseDrop(S.dredgeCurrent)
+    local compassZone=compassTarget(questZone,id,fallbackMode or timedPriority~=nil
+        or questZone=="Timelocked Sanctuary" or questZone=="Infernal Heart")
+    S.compassMaintenanceZone=compassZone
+    if compassZone then
+        -- Samples from a maintenance deposit must never train the quest
+        -- mineral's adaptive luck cap.
+        S.adaptiveTrial=nil;S.adaptiveTrialSkipped=nil
+    elseif S.prepareAdaptiveCap and not S.prepareAdaptiveCap(S.dredgeGroup,id) then
+        return false
+    end
+    local targetZone=compassZone or questZone
     S.dredgeCurrentWork=(fallbackMode and "FALLBACK: " or "")..
         describeDredgeTargets(S.dredgeGroup,need).." @ "..targetZone
     if fallbackMode then
@@ -2497,6 +2636,10 @@ end
         S.dredgeNextWork="Wait for inaccessible or timed minerals"
     else
         S.dredgeNextWork="Turn in Dredge quest when complete"
+    end
+    if compassZone then
+        S.dredgeCurrentWork="Nomad's Compass: "..compassZone
+        S.dredgeNextWork="Resume quest at "..questZone
     end
     local p=S.presets[targetZone]
     if not p or not openNow(targetZone) then
@@ -2560,6 +2703,16 @@ end
             S.dredgeTravelFailed[targetZone]=tries
             local failure=tostring(why)
             local travelRejected=failure:find("Server rejected waypoint travel",1,true)~=nil
+            if compassZone then
+                -- Optional stacks must not stop Dredge on a blocked route.
+                S.compassVisit=nil
+                S.compassRetryAt=os.clock()+600
+                S.dredgeTravelRetryAt=os.clock()+(travelRejected and 18 or 12)
+                S.dredgeWarped[targetZone]=nil
+                S.dredgeTravelFailed[targetZone]=nil
+                S.diagEvent("COMPASS_TRAVEL_FAILED",targetZone.." | "..failure)
+                return false
+            end
             if travelRejected then
                 -- A late FastTravel reply can move the player AFTER the 8s
                 -- arrival test. Hold off before making any new request.
@@ -2630,6 +2783,11 @@ end
         end
         S.dredgeCapLastAt=-math.huge -- a new zone needs its optimal cap immediately
         S.activeZone=targetZone
+    end
+    if compassZone then
+        if os.clock()<(S.dredgeReadyAt or 0) then return false end
+        dredgeText("Nomad's Compass | "..compassZone)
+        return true
     end
     if S.pickAdaptiveCap then
         local ok,chosen=pcall(S.pickAdaptiveCap,S.dredgeCurrent,S.dredgeGroup,S.dredgeTargetCap,L)
