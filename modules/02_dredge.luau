@@ -201,6 +201,8 @@ end
     local preset=S.presets[base]
     if not zoneIndex[base] or not preset or not S.unpackCF(preset.dig)
         or not S.unpackCF(preset.water) or not resolveDredgeWaypoint(base) then return false end
+    -- Temporary Christmas obstruction: a candy cane blocks the dig spot.
+    if base=="Frostbite Waterfall" then return false end
     if base=="The Void" or base=="Haunted Creek" or base=="North Pole"
         or base=="Seashell Beach" or base:find("Tomb Vein",1,true) then return false end
     -- Magma Furnace is a permanent deposit. It has its own saved route
