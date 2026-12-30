@@ -1,7 +1,7 @@
 -- GALAXIS HUB | MODULAR BETA LOADER
 -- Execute this file only. Feature code lives in /modules and shares one isolated environment.
 local BASE = "https://raw.githubusercontent.com/lCoastal/testing/dredge-lite/modules/"
-local CACHE_BUSTER = "20261230-dredge-lite-reconnect-v1"
+local CACHE_BUSTER = "20261230-dredge-lite-quiet-v1"
 local MODULES = {
     {"01_core.luau", "Core and shared services"},
     {"02_dredge.luau", "Dredge routing and quest engine"},
@@ -38,7 +38,6 @@ local function loadModule(file, label)
     setfenv(fn, sharedEnv)
     local okRun, runError = pcall(fn)
     if not okRun then error("Runtime error in " .. file .. ": " .. tostring(runError)) end
-    print("[GALAXIS] Loaded " .. label .. " (" .. file .. ")")
 end
 for _, module in ipairs(MODULES) do
     local ok, err = pcall(loadModule, module[1], module[2])
