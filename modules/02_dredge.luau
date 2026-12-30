@@ -2206,12 +2206,40 @@ local function compassTarget(goal,id,skip)
     if os.clock()<(S.compassRetryAt or 0) then return nil end
     local active,now=compassDeposits()
     if not active then return nil end
+    local count,due=0,false
+    for _,expiry in pairs(active) do
+        count+=1
+        if expiry<=now+300 then due=true end
+    end
+    -- Start a single circuit when a stack is due or a slot is empty.
+    -- Snapshot every eligible stack under 55 minutes remaining so that
+    -- staggered timers do not cause repeated trips back to the quest.
+    local batch=S.compassRefillBatch
+    if batch and batch.id~=id then batch=nil;S.compassRefillBatch=nil end
+    if not batch and (due or count<6) then
+        batch={id=id,pending={}}
+        for zone,expiry in pairs(active) do
+            if expiry<now+3300 and (zone==goal or compassRouteCost(zone)) then
+                batch.pending[zone]=expiry
+            end
+        end
+        S.compassRefillBatch=batch
+    end
+    if batch then
+        for zone,oldExpiry in pairs(batch.pending) do
+            local expiry=active[zone]
+            -- Require a real replicated reset, not just another pan.
+            if expiry and expiry>oldExpiry and expiry>now+3300 then
+                batch.pending[zone]=nil
+            end
+        end
+    end
     local function fresh(zone)
         return (active[zone] or 0)>now+300
+            and not (batch and batch.pending[zone])
     end
-    local count,ready=0,0
+    local ready=0
     for zone in pairs(active) do
-        count+=1
         if fresh(zone) then ready+=1 end
     end
     local visit=S.compassVisit
@@ -2222,7 +2250,11 @@ local function compassTarget(goal,id,skip)
         S.diagEvent("COMPASS_STACK_CONFIRMED",visit.zone.." | "..ready.."/6 fresh")
         S.compassVisit=nil;visit=nil
     end
-    if ready>=6 then S.compassVisit=nil;return nil end
+    if ready>=6 then
+        S.compassVisit=nil
+        S.compassRefillBatch=nil
+        return nil
+    end
     if visit then
         -- Count completed pans, not time spent travelling. Bound the
         -- attempt in case this pan no longer has the Compass equipped.
@@ -2801,6 +2833,21 @@ end
     end
     if compassZone then
         if os.clock()<(S.dredgeReadyAt or 0) then return false end
+        -- Do not carry the quest's luck cap into unrelated refresh pans.
+        -- Normal quest handling restores the correct cap on return.
+        if S.dredgeAppliedCap~="NONE" then
+            local rs=RS:FindFirstChild("Remotes")
+            local settings=rs and rs:FindFirstChild("Settings")
+            local remote=settings and settings:FindFirstChild("ChangeSetting")
+            if not remote or not remote:IsA("RemoteEvent") then return false end
+            if not pcall(function() remote:FireServer("MaximumLuck","None") end) then return false end
+            S.dredgeAppliedCap="NONE"
+            S.dredgeCapLockedZone=nil;S.dredgeCapLockedKey=nil
+            S.dredgeCapLastAt=-math.huge
+            S.dredgeUncappedLuck=nil
+            S.dredgeLuckReadyAt=os.clock()+1
+            return false
+        end
         dredgeText("Nomad's Compass | "..compassZone)
         return true
     end
