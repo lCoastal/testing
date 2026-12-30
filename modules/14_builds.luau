@@ -103,6 +103,13 @@ E.GalaxisApplyBuild=S.applyDredgeBuild
 -- the trinket saved to the Gingerbread Pan, as confirmed by the user.
 local itemBuild={equipment="Item Farming",museum=4,pan="266",shovel="Candy Cane Shovel"}
 local highBuild={equipment="Dredge",museum=3,pan="510",shovel="Pharaoh's Shovel"}
+local nebulaBuild={equipment="Dredge",museum=3,pan="301",shovel="Starcrusher"}
+local function fullSunBlessing()
+    return (tonumber(P:GetAttribute("SunBlessing")) or 0)>=100
+end
+function S.itemFarmingLuckLimit()
+    return fullSunBlessing() and 50000 or 25000
+end
 local zoneToughness={
     ["Timelocked Sanctuary"]=8,["Rubble Creek Deposits"]=2,["Rubble Creek Sands"]=1,
     ["Rubble Creek"]=1,["Rotwood Swamp"]=7,["Deeproot Spring"]=6,["Fungal Marsh"]=7,
@@ -119,7 +126,8 @@ function S.chooseDredgeBuild(group,zone)
     local names={}
     for _,q in ipairs(group) do names[#names+1]=q.m end
     table.sort(names)
-    local signature=zone.."|"..table.concat(names,"|")
+    local limit=S.itemFarmingLuckLimit()
+    local signature=zone.."|"..table.concat(names,"|").."|"..tostring(limit)
     if S.buildChoiceSignature~=signature then
         local planned=S.dredgeTargetCap
         -- Re-evaluate the cap using the last measured Dredge luck when
@@ -129,14 +137,15 @@ function S.chooseDredgeBuild(group,zone)
             if reference then planned=reference.cap end
         end
         local toughness=zoneToughness[baseDrop(zone)]
-        local low=type(planned)=="number" and planned<=25000 and toughness~=nil and toughness<=10
+        local low=type(planned)=="number" and planned<=limit and toughness~=nil and toughness<=10
         S.buildChoiceSignature=signature
         S.buildChoiceKey=low and "Item Farming" or "Dredge"
         S.buildToughnessFailedSignature=nil
+        S.nebulaFailedSignature=nil
     end
     local currentCap=S.dredgeTargetCap
     local required=zoneToughness[baseDrop(zone)]
-    if not S.adaptiveTrial and S.buildChoiceKey=="Dredge" and S.buildToughnessFailedSignature~=signature and type(currentCap)=="number" and currentCap<=25000 and required and required<=10 then
+    if not S.adaptiveTrial and S.buildChoiceKey=="Dredge" and S.buildToughnessFailedSignature~=signature and type(currentCap)=="number" and currentCap<=limit and required and required<=10 then
         S.buildChoiceKey="Item Farming"
     end
     return S.buildChoiceKey,S.buildChoiceKey=="Item Farming" and itemBuild or highBuild
@@ -152,8 +161,23 @@ function S.ensureDredgeBuild(group,zone,id)
         S.buildChoiceKey=key
         S.buildToughnessFailedSignature=S.buildChoiceSignature
     end
+    -- Use Nebula only at full charge and where toughness 10 is sufficient.
+    -- Pharaoh is still required for toughness 11 or to rebuild the charge.
+    if key=="Dredge" and fullSunBlessing() and required and required<=10
+        and S.nebulaFailedSignature~=S.buildChoiceSignature then
+        key,profile="Nebula",nebulaBuild
+        if S.buildAppliedKey==key and (not toughness or toughness<required) then
+            S.nebulaFailedSignature=S.buildChoiceSignature
+            key,profile="Dredge",highBuild
+        end
+    end
     if S.buildAppliedKey==key then return true,false end
     dredgeText("Switching build: "..key)
+    -- Nebula and Pharaoh share museum/equipment. Only switch the two tools.
+    local previous=S.buildAppliedKey
+    if (previous=="Dredge" or previous=="Nebula") and (key=="Dredge" or key=="Nebula") then
+        profile={pan=profile.pan,shovel=profile.shovel}
+    end
     local ok,report=applyBuild(profile,id)
     if not ok then
         S.diagEvent("BUILD_SWITCH_FAILED",tostring(report))
@@ -176,6 +200,9 @@ function S.ensureDredgeBuild(group,zone,id)
         S.buildChoiceKey="Dredge"
         S.buildToughnessFailedSignature=S.buildChoiceSignature
         S.diagEvent("BUILD_TOUGHNESS_FALLBACK","Item Farming has "..tostring(toughness).." versus required "..required)
+    elseif key=="Nebula" and required and (not toughness or toughness<required) then
+        S.nebulaFailedSignature=S.buildChoiceSignature
+        S.diagEvent("BUILD_TOUGHNESS_FALLBACK","Nebula has "..tostring(toughness).." versus required "..required)
     elseif key=="Dredge" and required and (not toughness or toughness<required) then
         stop();dredgeText("Dredge build lacks deposit toughness")
         return false,false

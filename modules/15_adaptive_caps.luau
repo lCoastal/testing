@@ -124,12 +124,13 @@ function S.pickAdaptiveCap(zone,group,baseline,available)
     local entry=getEntry(key)
     local allowed={}
     local low=S.buildAppliedKey=="Item Farming"
+    local limit=S.itemFarmingLuckLimit and S.itemFarmingLuckLimit() or 25000
     for _,v in ipairs(CAPS) do
-        if v<available and (not low or v<=25000) then allowed[#allowed+1]=v end
+        if v<available and (not low or v<=limit) then allowed[#allowed+1]=v end
     end
-    -- Represent uncapped as a real candidate only when it stays within
-    -- the Item Farming build's 25k limit, otherwise retain its baseline.
-    if not low or available<=25000 then allowed[#allowed+1]=math.huge end
+    -- Uncapped is a candidate only if it stays within the current
+    -- charged/uncharged Item Farming limit.
+    if not low or available<=limit then allowed[#allowed+1]=math.huge end
     local function capKeyFor(v) return v==math.huge and "NONE" or tostring(v) end
     local center=baseline or math.huge
     -- Once a neighbor has enough evidence, use it as the next center and

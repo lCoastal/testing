@@ -222,6 +222,10 @@ end
       function groupBest(group,places,L,per)
     local best
     for _,z in ipairs(places) do
+        -- Lifespring requires a Pharaoh swap which can reset Sun Blessing.
+        -- Reserve it solely for Key of Life, never for a shared objective.
+        if baseDrop(z)=="Lifespring Oasis" and
+            (#group~=1 or group[1].m~="Key of Life") then continue end
         local has={}
         for _,row in ipairs(poolFor(z)) do has[row[1]]=true end
         local matches=true
@@ -339,7 +343,11 @@ end
     end
     local can={}
     for _,w in ipairs(wants) do
-        if reachable[w.m] then can[#can+1]=w end
+        -- Key of Life must be the final outstanding quest objective.
+        -- Do not reset the stored Sun Blessing while other work remains.
+        if reachable[w.m] and (w.m~="Key of Life" or #wants==1) then
+            can[#can+1]=w
+        end
     end
     if #can==0 then return nil end
     local plan=optimize(can,places,L,cap)
@@ -2156,6 +2164,7 @@ local function compassRouteCost(zone)
         or zone=="Rotwood Swamp" or zone=="Abyssal Depth"
         or zone=="Magma Furnace" or zone=="Fungal Marsh"
         or zone=="Enchanted Ruins" or zone=="Frostbite Waterfall"
+        or zone=="Lifespring Oasis"
         or not eligible(zone,5) then return nil end
     local p=S.presets[zone]
     if not p or not p.route or #p.route==0 then return nil end
@@ -2189,7 +2198,8 @@ local function compassRouteCost(zone)
 end
 
 local function compassTarget(goal,id,skip)
-    if E.GalaxisNomadCompass==false or skip or S.buildAppliedKey~="Dredge" then
+    if E.GalaxisNomadCompass==false or skip
+        or (S.buildAppliedKey~="Dredge" and S.buildAppliedKey~="Nebula") then
         S.compassVisit=nil
         return nil
     end
@@ -2351,7 +2361,7 @@ end
         S.dredgeUncappedLuck=raw
     end
     local L=math.max(1,S.dredgeUncappedLuck)
-    if S.buildAppliedKey=="Dredge" then S.buildHighLuck=L end
+    if S.buildAppliedKey=="Dredge" or S.buildAppliedKey=="Nebula" then S.buildHighLuck=L end
     local need={}
     for _,w in ipairs(wants) do need[w.m]=w.n end
     local timedPriority,timedPriorityZone=nil,nil
@@ -2635,6 +2645,8 @@ end
     elseif S.dredgeNextStop then
         S.dredgeNextWork=describeDredgeTargets(S.dredgeNextStop.group,need)..
             " @ "..baseDrop(S.dredgeNextStop.z)
+    elseif (need["Key of Life"] or 0)>0 and targetZone~="Lifespring Oasis" then
+        S.dredgeNextWork="Key of Life last at Lifespring Oasis"
     elseif (S.dredgePlanCoverage or 0)<(S.dredgePlanRequired or 0) then
         S.dredgeNextWork="Wait for inaccessible or timed minerals"
     else
