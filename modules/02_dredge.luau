@@ -2153,7 +2153,8 @@ local function compassRouteCost(zone)
     if zone=="Timelocked Sanctuary" or zone=="Infernal Heart"
         or zone=="Rotwood Swamp" or zone=="Abyssal Depth"
         or zone=="Magma Furnace" or zone=="Fungal Marsh"
-        or zone=="Enchanted Ruins" or not eligible(zone,5) then return nil end
+        or zone=="Enchanted Ruins" or zone=="Frostbite Waterfall"
+        or not eligible(zone,5) then return nil end
     local p=S.presets[zone]
     if not p or not p.route or #p.route==0 then return nil end
     local folder=S.waypointFolder()
