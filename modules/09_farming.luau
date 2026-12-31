@@ -66,7 +66,7 @@ end
 
 -- Present Rain uses landed models in workspace.PresentRainLocal.
 -- Run on the EXISTING farm coroutine, never a competing movement loop.
-S.presentEnabled=false
+S.presentEnabled=true
 S.presentBusy=false
 S.presentRadius=150
 S.presentIgnored=setmetatable({}, {__mode="k"})
