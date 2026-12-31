@@ -6,6 +6,25 @@ local inventory=remotes:WaitForChild("Inventory")
 local museum=remotes:WaitForChild("Museum")
 S.buildBusy=false
 
+-- The held/standard-backpack pan is the selected pan. BackpackTwo
+-- contains owned items, so a matching item there is not proof of equip.
+local function currentPanMatches(id)
+    local current=panTool()
+    if not current then
+        local bag=P:FindFirstChildOfClass("Backpack")
+        local candidate=S.panInBackpack()
+        if candidate and bag and candidate.tool.Parent==bag then current=candidate end
+    end
+    local tool=current and current.tool
+    if not tool then return false end
+    local itemID=tool:GetAttribute("ItemID")
+    if itemID~=nil then return tostring(itemID)==tostring(id) end
+    -- Some replicated active tools omit ItemID; exact known names suffice.
+    local names={["510"]="pharaohspan",["301"]="nebulapan",["266"]="gingerbreadpan"}
+    local normalized=tool.Name:lower():gsub("[^%w]","")
+    return names[tostring(id)]~=nil and normalized==names[tostring(id)]
+end
+
 local function applyBuild(profile,id)
     if type(profile)~="table" then return false,"Expected a build table" end
     if not S.alive then return false,"Hub is closed" end
@@ -48,6 +67,13 @@ local function applyBuild(profile,id)
             local value=profile[step.key]
             if value~=nil then
                 if not S.alive or (automatic and not valid(id)) or (not automatic and S.running) then error("Worker state changed during build switch") end
+                -- Re-equipping an already selected Pharaoh's Pan resets
+                -- its Sun Blessing charge. Check immediately before the
+                -- request, including after any museum/equipment changes.
+                if step.key=="pan" and currentPanMatches(value) then
+                    report[#report+1]="pan = "..tostring(value).." | already selected, skipped"
+                    continue
+                end
                 local started=os.clock()
                 if step.method=="FireServer" then
                     step.remote:FireServer(value)
