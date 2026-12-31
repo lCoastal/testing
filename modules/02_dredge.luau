@@ -219,6 +219,15 @@ end
     end
     return true
 end
+-- User-tested cap override for Cinnabar at Infernal Heart only.
+local function fixedCinnabarCap(zone,group)
+    if baseDrop(zone)=="Infernal Heart" then
+        for _,q in ipairs(group or {}) do
+            if q.m=="Cinnabar" then return 100000 end
+        end
+    end
+    return nil
+end
       function groupBest(group,places,L,per)
     local best
     for _,z in ipairs(places) do
@@ -250,10 +259,11 @@ end
             end
         end
         if matches then
+            local fixed=fixedCinnabarCap(z,group)
             for c=0,#CAPS do
                 local cap=c==0 and nil or CAPS[c]
-                if cap==nil or cap<L then
-                    local shares=oddsFor(z,cap and cap*.63 or L)
+                if (fixed and cap==fixed) or (not fixed and (cap==nil or cap<L)) then
+                    local shares=oddsFor(z,cap and cap<L and cap*.63 or L)
                     local worst=0
                     for _,q in ipairs(group) do
                         local p=shares[q.m] or 0
@@ -2654,6 +2664,14 @@ end
         S.dredgePlanCoverage=plan.covered
         S.dredgePlanRequired=plan.needed
     end
+    local fixedCap=fixedCinnabarCap(S.dredgeCurrent,S.dredgeGroup)
+    if fixedCap then
+        S.dredgeTargetCap=fixedCap
+        S.adaptiveTrial=nil;S.adaptiveTrialSkipped=nil
+        if S.dredgeCapLockedKey~=tostring(fixedCap) then
+            S.dredgeCapLockedZone=nil;S.dredgeCapLockedKey=nil
+        end
+    end
     if S.ensureDredgeBuild then
         local ok,changed=S.ensureDredgeBuild(S.dredgeGroup,S.dredgeCurrent,id)
         if not ok or changed then return false end
@@ -2666,7 +2684,7 @@ end
         -- Samples from a maintenance deposit must never train the quest
         -- mineral's adaptive luck cap.
         S.adaptiveTrial=nil;S.adaptiveTrialSkipped=nil
-    elseif S.prepareAdaptiveCap and not S.prepareAdaptiveCap(S.dredgeGroup,id) then
+    elseif not fixedCap and S.prepareAdaptiveCap and not S.prepareAdaptiveCap(S.dredgeGroup,id) then
         return false
     end
     local targetZone=compassZone or questZone
@@ -2851,7 +2869,7 @@ end
         dredgeText("Nomad's Compass | "..compassZone)
         return true
     end
-    if S.pickAdaptiveCap then
+    if not fixedCap and S.pickAdaptiveCap then
         local ok,chosen=pcall(S.pickAdaptiveCap,S.dredgeCurrent,S.dredgeGroup,S.dredgeTargetCap,L)
         if ok then S.dredgeTargetCap=chosen else
             S.adaptiveTrialSkipped=true
