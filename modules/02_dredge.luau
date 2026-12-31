@@ -2216,86 +2216,103 @@ local function compassTarget(goal,id,skip)
     if os.clock()<(S.compassRetryAt or 0) then return nil end
     local active,now=compassDeposits()
     if not active then return nil end
-    local count,due=0,false
+    local healthy,long=0,0
     for _,expiry in pairs(active) do
-        count+=1
-        if expiry<=now+300 then due=true end
+        if expiry>now+300 then healthy+=1 end
+        if expiry>=now+3300 then long+=1 end
     end
-    -- Start a single circuit when a stack is due or a slot is empty.
-    -- Snapshot every eligible stack under 55 minutes remaining so that
-    -- staggered timers do not cause repeated trips back to the quest.
     local batch=S.compassRefillBatch
     if batch and batch.id~=id then batch=nil;S.compassRefillBatch=nil end
-    if not batch and (due or count<6) then
+
+    -- Extra charges can expire naturally. Never begin a maintenance trip
+    -- while at least six distinct deposits still have over five minutes.
+    if not batch then
+        if healthy>=6 then
+            S.compassVisit=nil
+            return nil
+        end
         batch={id=id,pending={}}
-        for zone,expiry in pairs(active) do
-            if expiry<now+3300 and (zone==goal or compassRouteCost(zone)) then
-                batch.pending[zone]=expiry
+        local ranked,seen={},{}
+        local function candidate(zone,cost)
+            if seen[zone] or (active[zone] or 0)>=now+3300 then return end
+            seen[zone]=true
+            ranked[#ranked+1]={zone=zone,cost=cost,expiry=active[zone],natural=zone==goal}
+        end
+        -- Normal quest pans count as a free refill; no separate trip needed.
+        candidate(goal,0)
+        for _,zone in ipairs(ALL_ZONES) do
+            if zone==baseDrop(zone) and zone~=goal and (active[zone] or 0)<now+3300 then
+                local cost=compassRouteCost(zone)
+                if cost then candidate(zone,zone==S.dredgeAt and 0 or cost) end
             end
         end
+        table.sort(ranked,function(a,b)
+            if a.natural~=b.natural then return a.natural end
+            -- Existing charges need one pan, new charges need five.
+            if (a.expiry~=nil)~=(b.expiry~=nil) then return a.expiry~=nil end
+            if a.cost~=b.cost then return a.cost<b.cost end
+            return a.zone<b.zone
+        end)
+        -- Retain at most the six useful charges, counting those already
+        -- over 55 minutes. Never refill the seventh or eighth just because
+        -- their independent timers are running out.
+        for i=1,math.min(#ranked,math.max(0,6-long)) do
+            local v=ranked[i]
+            batch.pending[v.zone]=v.expiry or 0
+        end
+        if next(batch.pending)==nil then return nil end
         S.compassRefillBatch=batch
+        S.diagEvent("COMPASS_BATCH_START",healthy.." healthy; "..long.." already fresh")
     end
-    if batch then
-        for zone,oldExpiry in pairs(batch.pending) do
-            local expiry=active[zone]
-            -- Require a real replicated reset, not just another pan.
-            if expiry and expiry>oldExpiry and expiry>now+3300 then
-                batch.pending[zone]=nil
-            end
+
+    for zone,oldExpiry in pairs(batch.pending) do
+        local expiry=active[zone]
+        if expiry and expiry>oldExpiry and expiry>=now+3300 then
+            batch.pending[zone]=nil
+        elseif zone~=goal and not eligible(zone,5) then
+            batch.pending[zone]=nil
         end
-    end
-    local function fresh(zone)
-        return (active[zone] or 0)>now+300
-            and not (batch and batch.pending[zone])
-    end
-    local ready=0
-    for zone in pairs(active) do
-        if fresh(zone) then ready+=1 end
     end
     local visit=S.compassVisit
     if visit and (visit.id~=id or (visit.natural and visit.zone~=goal)) then
         S.compassVisit=nil;visit=nil
     end
-    if visit and fresh(visit.zone) then
-        S.diagEvent("COMPASS_STACK_CONFIRMED",visit.zone.." | "..ready.."/6 fresh")
+    if visit and batch.pending[visit.zone]==nil then
+        S.diagEvent("COMPASS_STACK_CONFIRMED",visit.zone.." | "..healthy.."/6 healthy")
         S.compassVisit=nil;visit=nil
     end
-    if ready>=6 then
+    if next(batch.pending)==nil then
         S.compassVisit=nil
         S.compassRefillBatch=nil
         return nil
     end
     if visit then
-        -- Count completed pans, not time spent travelling. Bound the
-        -- attempt in case this pan no longer has the Compass equipped.
         if S.cycles-visit.cycle>=8 then
             S.diagEvent("COMPASS_NOT_CONFIRMED",visit.zone)
             S.compassVisit=nil
+            S.compassRefillBatch=nil
             S.compassRetryAt=os.clock()+600
             return nil
         end
         if visit.natural then return nil end
         return visit.zone
     end
-    -- The quest's own deposit is free maintenance. Let its normal pans
-    -- charge a missing stack (only when a slot is open) or refresh it.
-    if not fresh(goal) and (active[goal] or count<6) then
+    if batch.pending[goal]~=nil then
         S.compassVisit={zone=goal,natural=true,cycle=S.cycles,id=id}
         return nil
     end
     local ranked={}
-    for _,zone in ipairs(ALL_ZONES) do
-        if zone==baseDrop(zone) and zone~=goal and not fresh(zone)
-            and (active[zone] or count<6) then
-            local cost=compassRouteCost(zone)
-            if cost then
-                if zone==S.dredgeAt then cost=0 end
-                ranked[#ranked+1]={zone=zone,cost=cost,expiry=active[zone]}
-            end
+    for zone in pairs(batch.pending) do
+        local cost=compassRouteCost(zone)
+        if cost then
+            if zone==S.dredgeAt then cost=0 end
+            ranked[#ranked+1]={zone=zone,cost=cost,expiry=active[zone]}
+        else
+            -- Do not keep a blocked or special deposit in the circuit.
+            batch.pending[zone]=nil
         end
     end
     table.sort(ranked,function(a,b)
-        -- Refresh existing stacks before spending time on new ones.
         if (a.expiry~=nil)~=(b.expiry~=nil) then return a.expiry~=nil end
         local urgentA=a.expiry and a.expiry-now<=90 or false
         local urgentB=b.expiry and b.expiry-now<=90 or false
@@ -2304,9 +2321,12 @@ local function compassTarget(goal,id,skip)
         return a.zone<b.zone
     end)
     local chosen=ranked[1]
-    if not chosen then return nil end
+    if not chosen then
+        S.compassRefillBatch=nil
+        return nil
+    end
     S.compassVisit={zone=chosen.zone,natural=false,cycle=S.cycles,id=id}
-    S.diagEvent("COMPASS_STACK_VISIT",chosen.zone.." | "..ready.."/6 fresh")
+    S.diagEvent("COMPASS_STACK_VISIT",chosen.zone.." | "..healthy.."/6 healthy")
     return chosen.zone
 end
 
@@ -2680,6 +2700,16 @@ end
     local compassZone=compassTarget(questZone,id,fallbackMode or timedPriority~=nil
         or questZone=="Timelocked Sanctuary" or questZone=="Infernal Heart")
     S.compassMaintenanceZone=compassZone
+    if not compassZone and S.compassCapCleared then
+        -- Refit the quest cap from post-refill luck, rather than inheriting
+        -- the old cap/lock from before the Compass multiplier changed.
+        S.compassCapCleared=nil
+        S.dredgeCapLockedZone=nil;S.dredgeCapLockedKey=nil
+        S.dredgeCapLastAt=-math.huge
+        S.adaptiveTrial=nil;S.adaptiveTrialSkipped=nil
+        S.dredgeBuildReplan=true
+        return false
+    end
     if compassZone then
         -- Samples from a maintenance deposit must never train the quest
         -- mineral's adaptive luck cap.
@@ -2853,12 +2883,13 @@ end
         if os.clock()<(S.dredgeReadyAt or 0) then return false end
         -- Do not carry the quest's luck cap into unrelated refresh pans.
         -- Normal quest handling restores the correct cap on return.
-        if S.dredgeAppliedCap~="NONE" then
+        if not S.compassCapCleared or S.dredgeAppliedCap~="NONE" then
             local rs=RS:FindFirstChild("Remotes")
             local settings=rs and rs:FindFirstChild("Settings")
             local remote=settings and settings:FindFirstChild("ChangeSetting")
             if not remote or not remote:IsA("RemoteEvent") then return false end
             if not pcall(function() remote:FireServer("MaximumLuck","None") end) then return false end
+            S.compassCapCleared=true
             S.dredgeAppliedCap="NONE"
             S.dredgeCapLockedZone=nil;S.dredgeCapLockedKey=nil
             S.dredgeCapLastAt=-math.huge
