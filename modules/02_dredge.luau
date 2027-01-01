@@ -2697,8 +2697,19 @@ end
         if not ok or changed then return false end
     end
     local questZone=baseDrop(S.dredgeCurrent)
-    local compassZone=compassTarget(questZone,id,fallbackMode or timedPriority~=nil
-        or questZone=="Timelocked Sanctuary" or questZone=="Infernal Heart")
+    -- Only exclusive timed objectives justify sacrificing Compass upkeep.
+    -- Firefly Stone and other nonexclusive minerals may pause for refills.
+    local exclusiveTimed=timedPriority~=nil and
+        (timedPriority.m=="Eternium" or timedPriority.m=="Dinosaur Skull")
+    for _,objective in ipairs(S.dredgeGroup or {}) do
+        if (need[objective.m] or 0)>0 and
+            ((questZone=="Timelocked Sanctuary" and objective.m=="Eternium") or
+             (questZone=="Infernal Heart" and objective.m=="Dinosaur Skull")) then
+            exclusiveTimed=true
+            break
+        end
+    end
+    local compassZone=compassTarget(questZone,id,fallbackMode or exclusiveTimed)
     S.compassMaintenanceZone=compassZone
     if not compassZone and S.compassCapCleared then
         -- Refit the quest cap from post-refill luck, rather than inheriting
