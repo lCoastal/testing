@@ -23,7 +23,7 @@ S.treasureTitle=label("2  /  TREASURE MAPS",355,4,330,24,13,FG)
 relocate(S.treasureTitle,treasurePage,355,4)
 S.treasureInstructions=label(
     "After an individual Dredge task finishes: collect maps, then resume the SAME quest.\n"..
-    "Threshold starts one run; all available maps are collected before returning.",
+    "Threshold starts one run; blocked maps retry later. Dredge resumes automatically.",
     355,32,330,53,10,MUTED)
 S.treasureInstructions.TextWrapped=true
 S.treasureInstructions.TextYAlignment=Enum.TextYAlignment.Top
@@ -58,8 +58,10 @@ S.treasureOutput=make("TextBox",{
 
 local function tContainers()
     local out={}
-    local bag=P:FindFirstChild("BackpackTwo") or P:FindFirstChildOfClass("Backpack")
-    if bag then out[#out+1]=bag end
+    local custom=P:FindFirstChild("BackpackTwo")
+    local bag=P:FindFirstChildOfClass("Backpack")
+    if custom then out[#out+1]=custom end
+    if bag and bag~=custom then out[#out+1]=bag end
     if P.Character then out[#out+1]=P.Character end
     return out
 end
@@ -235,7 +237,6 @@ end
 -- Treasure-only movement fallback. Normal Dredge and Farm paths are unchanged.
 -- Use slow, per-frame, ghost-collision movement for steep terrain and
 -- inaccessible walking routes. Always restore collisions on exit.
-local HEIGHT_THRESHOLD=36
 local FLY_SPEED=42
 local FLY_CEILING_SECONDS=180
 local FLY_CLEARANCE=26
@@ -361,39 +362,105 @@ local function tFlight(target,id,description)
     return true
 end
 
+-- Map coordinates can be slightly below the ground or on the edge of
+-- the navigation mesh. Ground-check nearby arrival points instead of
+-- requiring the avatar to stand at one exact coordinate.
+local function tApproaches(target)
+    local points={target}
+    local p=target.Position
+    local params=RaycastParams.new()
+    params.FilterType=Enum.RaycastFilterType.Exclude
+    params.FilterDescendantsInstances={P.Character}
+    params.RespectCanCollide=true
+    for _,offset in ipairs({Vector3.zero,Vector3.new(4,0,0),
+        Vector3.new(-4,0,0),Vector3.new(0,0,4),Vector3.new(0,0,-4)}) do
+        local hit=workspace:Raycast(p+offset+Vector3.new(0,7,0),
+            Vector3.new(0,-16,0),params)
+        if hit and hit.Normal.Y>=.5 then
+            local cf=CFrame.new(hit.Position+Vector3.new(0,3,0))
+            if (cf.Position-p).Magnitude<=8 then points[#points+1]=cf end
+        end
+    end
+    local r=root()
+    if r then
+        table.sort(points,function(a,b)
+            return (a.Position-r.Position).Magnitude<(b.Position-r.Position).Magnitude
+        end)
+    end
+    return points
+end
 local function tMove(target,id,description,checkpoint)
     local r=root()
     if not r then return false,"Character missing before travel" end
-    local rise=math.abs(r.Position.Y-target.Position.Y)
-    if rise>=HEIGHT_THRESHOLD then
-        return tFlight(target,id,description)
+    local function active() return valid(id) and S.treasureEnabled end
+    local radius=checkpoint and 11 or 9
+    local function settled() return active() and stableAt(target,id,radius,.35,1.5) end
+    if settled() then return true end
+    local deadline=os.clock()+math.clamp((r.Position-target.Position).Magnitude/12+12,12,65)
+    local function guard() return active() and os.clock()<deadline end
+    local candidates=tApproaches(target)
+    local why="No reachable approach"
+    -- Try alternate grounded approaches, then the existing flight fallback.
+    for i=1,math.min(3,#candidates) do
+        if not guard() then break end
+        local walked,detail=walkRoute(candidates[i],id,3500,true,guard)
+        if walked and settled() then return true end
+        why=detail or "Approach did not settle"
     end
-    local walked,why=walkRoute(target,id,10000,checkpoint)
-    if walked then return true end
-    if not valid(id) or not S.treasureEnabled then
-        return false,tostring(why)
+    if not active() then return false,"Travel cancelled" end
+    tStatus("Walking failed ("..tostring(why).."); trying fallback")
+    local flown,flightWhy=tFlight(candidates[1] or target,id,description)
+    if flown and settled() then return true end
+    return false,flightWhy or why
+end
+
+local function tApproachStone(stone,id)
+    local r=root()
+    if not r then return false end
+    local function active() return valid(id) and S.treasureEnabled end
+    if (r.Position-stone.Position).Magnitude<=52 then
+        return active() and stableAt(stone,id,55,.35,1.5)
     end
-    tStatus("Pathfinding failed ("..tostring(why).."); switching to slow flight")
-    return tFlight(target,id,description)
+    local deadline=os.clock()+35
+    local function guard() return active() and os.clock()<deadline end
+    local away=Vector3.new(r.Position.X-stone.Position.X,0,r.Position.Z-stone.Position.Z)
+    if away.Magnitude<.1 then away=Vector3.new(1,0,0) end
+    local params=RaycastParams.new()
+    params.FilterType=Enum.RaycastFilterType.Exclude
+    params.FilterDescendantsInstances={P.Character}
+    params.RespectCanCollide=true
+    for _,radius in ipairs({32,44,22}) do
+        if not guard() then break end
+        local pos=stone.Position+away.Unit*radius
+        local hit=workspace:Raycast(pos+Vector3.new(0,40,0),Vector3.new(0,-95,0),params)
+        if hit then
+            walkRoute(CFrame.new(hit.Position+Vector3.new(0,3,0)),id,2000,true,guard)
+            if active() and stableAt(stone,id,52,.35,1.5) then return true end
+        end
+    end
+    return false
 end
 
 local function tTravel(target,id,description)
     local r=root()
     if not r then return false,"Character is missing" end
+    if not valid(id) or not S.treasureEnabled then return false,"Travel cancelled" end
+    if (r.Position-target.Position).Magnitude<=9 and stableAt(target,id,9,.35,1.5) then
+        return true
+    end
     local choice=tWarpChoice(r.Position,target.Position)
     if choice then
         local from,to=choice.from,choice.to
         tStatus(string.format("%s | Running to %s stone (warp saves ~%.0f studs)",
             description,from.name,choice.saved))
-        local ok,why=tMove(from.cf,id,"departure stone "..from.name,true)
+        -- The stone pivot itself may be inside the model. Approach its
+        -- reachable perimeter with a bounded walking attempt.
+        local ok=tApproachStone(from.cf,id)
         if not ok then
-            -- If the departure stone cannot be reached, do not jump to a
-            -- different zone; try direct walking to the map instead.
-            tStatus("Stone approach failed; walking directly to "..description)
-        else
+            tStatus("Stone approach failed; trying direct route")
+        elseif valid(id) and S.treasureEnabled then
             r=root()
-            if not r then return false,"Character lost after approaching warp" end
-            if (r.Position-from.cf.Position).Magnitude<=55 then
+            if r and (r.Position-from.cf.Position).Magnitude<=55 then
                 local rem=RS:FindFirstChild("Remotes")
                 local misc=rem and rem:FindFirstChild("Misc")
                 local travel=misc and misc:FindFirstChild("FastTravel")
@@ -401,31 +468,34 @@ local function tTravel(target,id,description)
                     tStatus("Fast Travel: "..from.name.." -> "..to.name)
                     local sent=pcall(function() travel:FireServer(from.obj,to.obj) end)
                     if sent then
-                        -- Server must confirm the actual destination. Never
-                        -- assume the fast-travel remote succeeded.
                         local arrived=stableAt(to.cf,id,85,1.1,8)
-                        if not arrived and not valid(id) then
-                            return false,"Treasure run interrupted after warp"
+                        if not arrived then
+                            if not valid(id) or not S.treasureEnabled then
+                                return false,"Treasure run interrupted after warp"
+                            end
+                            tStatus("Warp not confirmed; continuing from actual position")
                         end
                     end
                 end
             end
         end
     end
-
+    if not valid(id) or not S.treasureEnabled then return false,"Travel cancelled" end
     tStatus("Running to "..description)
     local walked,why=tMove(target,id,description,false)
     if not walked then return false,"Movement failed: "..tostring(why) end
-    if not stableAt(target,id,12,.45,3) then
-        return false,"Destination did not settle"
-    end
     return true
 end
 
 local function tRestore(cp,id)
     local home=cp.returnCF
     if not home then return false,"Original return position was not saved" end
-    local ok,why=tTravel(home,id,"original dig/start position")
+    local ok,why=false,"Travel cancelled"
+    if valid(id) and S.treasureEnabled then
+        local called,result,detail=pcall(tTravel,home,id,"original dig/start position")
+        ok=called and result==true
+        why=called and detail or result
+    end
     -- Restore the mining settings even if movement failed. This ensures
     -- Dredge never inherits a treasure-map coordinate as its DIG/WATER.
     S.dig,S.water=cp.dig,cp.water
@@ -438,6 +508,10 @@ local function tRun(id)
     if S.treasureBusy or not S.treasureEnabled or not valid(id) then return end
     local list=tReadyMaps()
     if #list<S.treasureMinMaps then return end
+    local now=os.clock()
+    for guid,untilAt in pairs(S.treasureRetryAfter) do
+        if untilAt<=now then S.treasureRetryAfter[guid]=nil end
+    end
     S.treasureBusy=true
     local rr=root()
     local oldDredge=S.dredge==true and S.running==true
@@ -455,6 +529,8 @@ local function tRun(id)
     }
     S.treasureWasDredge=oldDredge
     local oldSell=S.sell
+    S.treasureCheckpoint=cp
+    S.treasureSavedSell=oldSell
     -- Temporary pause only. Keep the Dredge worker, wanted flag, quest
     -- state, Luck Cap, route and toggle untouched while Treasure travels.
     S.treasureDredgePaused=oldDredge
@@ -468,54 +544,24 @@ local function tRun(id)
     local completedThisRun,failedThisRun=0,0
     local firstFailure=nil
     S.sell=false
-    local initialCount=#list
     local steps=0
-    local retryCounts={}
-    local MAX_RETRIES_PER_MAP=3
+    local tripSkipped={}
     local function failedMap(m,cooldown,reason)
-        local count=(retryCounts[m.guid] or 0)+1
-        retryCounts[m.guid]=count
+        -- One failed map must not block other maps or hold Dredge paused.
+        -- Retain the tool and let a later task boundary retry it.
+        tripSkipped[m.guid]=true
         failedThisRun+=1
         firstFailure=firstFailure or reason
         S.treasureRetryAfter[m.guid]=os.clock()+cooldown
         S.treasureLastError=reason
-        S.diagEvent("TREASURE_MAP_RETRY",
-            string.format("%s | %d/%d | retry in %ds | %s",
-                tostring(m.region),count,MAX_RETRIES_PER_MAP,cooldown,reason))
-        if count>=MAX_RETRIES_PER_MAP then
-            ok=false
-            err=string.format(
-                "Map failed %d times at %s (%.1f, %.1f, %.1f): %s. Returning to Dredge with map kept.",
-                count,tostring(m.region),m.pos.X,m.pos.Y,m.pos.Z,reason)
-            tStatus("Treasure stopped retrying: "..err)
-            return true
-        end
-        tStatus(string.format(
-            "Treasure retry %d/%d | %s | %ds | %s",
-            count,MAX_RETRIES_PER_MAP,tostring(m.region),cooldown,reason))
-        return false
+        S.diagEvent("TREASURE_MAP_SKIPPED",
+            string.format("%s | retry in %ds | %s",tostring(m.region),cooldown,reason))
+        tStatus("Skipping "..tostring(m.region).." for now: "..reason)
     end
-    -- The threshold is an entry condition ONLY. Once Treasure begins,
-    -- it owns the worker until the real inventory reaches zero maps.
-    -- Individual failures wait for their retry cooldown inside this trip;
-    -- never return control to Dredge merely because fewer than X remain.
     S.treasureDraining=true
     while valid(id) and S.treasureEnabled do
-        local allMaps=tMaps()
-        if #allMaps==0 then break end
-        local remaining=tReadyMaps()
-        if #remaining==0 then
-            local nearest=math.huge
-            for _,m in ipairs(allMaps) do
-                nearest=math.min(nearest,S.treasureRetryAfter[m.guid] or os.clock())
-            end
-            local delay=math.max(0,nearest-os.clock())
-            tStatus(string.format(
-                "Treasure ACTIVE | %d map(s) remain; waiting %.0fs to retry (Dredge paused)",
-                #allMaps,delay))
-            task.wait(math.clamp(delay,.3,1))
-            continue
-        end
+        local remaining=tReadyMaps(tripSkipped)
+        if #remaining==0 then break end
         steps+=1
         if steps>250 then
             ok=false
@@ -538,9 +584,7 @@ local function tRun(id)
             steps,m.region,m.pos.X,m.pos.Y,m.pos.Z))
         local reached,travelWhy=tTravel(CFrame.new(m.pos),id,"map in "..m.region)
         if not reached then
-            local fatal=failedMap(m,5,
-                "Unable to reach "..m.region..": "..tostring(travelWhy))
-            if fatal then break end
+            failedMap(m,300,"Unable to reach "..m.region..": "..tostring(travelWhy))
             continue
         end
 
@@ -585,11 +629,10 @@ local function tRun(id)
         if not wasAccepted then
             -- A timed-out/uncertain RPC may still execute on the server,
             -- so leave a longer delay than an explicitly rejected dig.
-            local cooldown=sent and 10 or 20
+            local cooldown=sent and 120 or 180
             local reason="Treasure dig "..(sent and "rejected" or "unconfirmed")..
                 ": "..tostring(why or response)
-            local fatal=failedMap(m,cooldown,reason)
-            if fatal then break end
+            failedMap(m,cooldown,reason)
             continue
         end
         -- An accepted request cannot be duplicated until the map has had
@@ -604,7 +647,7 @@ local function tRun(id)
             task.wait(.15)
         end
         if found or consumed then
-            retryCounts[m.guid]=0
+            tripSkipped[m.guid]=true
             completedThisRun+=1
             tStatus(string.format("Resolved %d map(s) | %d still in inventory%s",
                 completedThisRun,#tMaps(),found and "" or " (chest unverified)"))
@@ -612,9 +655,8 @@ local function tRun(id)
             -- inventory drained while the map Tool is still present.
             if m.tool.Parent==nil then S.treasureRetryAfter[m.guid]=nil end
         else
-            local fatal=failedMap(m,20,
+            failedMap(m,180,
                 "Dig accepted, but map still present and no chest detected in 18 seconds")
-            if fatal then break end
         end
     end
 
@@ -623,7 +665,7 @@ local function tRun(id)
         ok,err=false,"Stopped by user"
     elseif mapsLeft>0 then
         ok=false
-        err=err or ("Treasure route interrupted with "..mapsLeft.." map(s) remaining")
+        err=err or ("Deferred "..mapsLeft.." map(s); "..tostring(firstFailure or "awaiting replication or retry cooldown"))
     elseif failedThisRun>0 then
         -- Some attempts failed earlier, but the same run eventually cleared
         -- all maps. The whole run succeeded despite the temporary errors.
@@ -664,7 +706,10 @@ local function tRun(id)
     end
     S.treasureBusy=false
     S.treasureWasDredge=nil
+    S.treasureCheckpoint=nil
+    S.treasureSavedSell=nil
     if ok then
+        S.treasureLastError=nil
         S.diagEvent("TREASURE_ROUTE_COMPLETE","collected="..completedThisRun)
         tStatus("Treasure complete: "..completedThisRun..
             " map(s) resolved, "..#tMaps().." remaining. Returned to farming.")
@@ -679,6 +724,12 @@ end
 -- Used by the Dredge worker to arbitrate the quest boundary immediately,
 -- without relying on the 0.6-second background request update.
 S.treasureCanStart=function()
+    -- Let the normal Dredge planner leave special/underground zones via
+    -- their recorded routes before starting an unrelated treasure detour.
+    if S.dredge and (S.dredgeRiskZone or S.dredgeAt=="Abyssal Depth"
+        or S.dredgeAt=="Timelocked Sanctuary" or S.dredgeAt=="Infernal Heart") then
+        return false
+    end
     return S.treasureEnabled and not S.treasureBusy and not S.presentBusy
         and os.clock()>=(S.treasureNextTryAt or 0)
         and #tReadyMaps()>=S.treasureMinMaps
@@ -687,6 +738,7 @@ end
 -- One entry point works for the active farm worker and independent travel.
 S.treasureCycle=function(id,r)
     if not S.treasureEnabled or S.treasureBusy or S.presentBusy or not valid(id) then return end
+    if S.dredge and not S.treasureCanStart() then return end
     -- Also protect the post-pan hook in farming(): finishing a pan is
     -- NOT the same as finishing a Dredge quest.
     if S.running and S.dredge and not S.treasureDredgeQuestReady then
@@ -709,6 +761,15 @@ S.treasureCycle=function(id,r)
     S.treasureDredgeQuestReady=false
     S.treasureAwaitingQuestBoundary=false
     if not ok then
+        local cp=S.treasureCheckpoint
+        if cp then
+            S.dig,S.water=cp.dig,cp.water
+            S.activeZone=cp.activeZone
+        end
+        if S.treasureSavedSell~=nil then S.sell=S.treasureSavedSell end
+        S.treasureDraining=false
+        S.treasureCheckpoint=nil
+        S.treasureSavedSell=nil
         S.treasureBusy=false
         S.treasureLastError=tostring(err)
         S.treasureNextTryAt=os.clock()+20
@@ -797,14 +858,11 @@ local function tStandaloneLoop(id)
                 -- the actionable error visible until the user resets AUTO DIG.
                 if errors>=5 then
                     S.treasureFarmBlocked=tostring(reason)
-                    S.treasureEnabled=false
-                    S.treasureRequested=false
-                    if S.treasureToggle then
-                        S.treasureToggle.Text="AUTO DIG MAPS: OFF"
-                        S.treasureToggle.BackgroundColor3=PANEL
-                    end
-                    tStatus("Treasure stopped after 5 failures: "..S.treasureFarmBlocked)
-                    break
+                    tStatus("Treasure farming paused for 30s: "..S.treasureFarmBlocked)
+                    local untilAt=os.clock()+30
+                    repeat task.wait(.5) until not valid(id) or not S.treasureEnabled
+                        or os.clock()>=untilAt
+                    errors=0
                 else
                     task.wait(1)
                 end
@@ -817,49 +875,10 @@ local function tStandaloneLoop(id)
     end
 end
 
--- Dedicated Dredge -> Treasure dispatcher.
--- The Dredge worker may still be inside a completed pan, route callback,
--- or timed quest transition. Once a quest boundary is confirmed, this
--- dispatcher owns the handoff rather than depending on another worker tick.
+-- The main worker alone owns Dredge -> Treasure handoff. The
+-- background loop only requests a run; it never moves the character
+-- during another worker's quest transition or pathfinding.
 S.treasureDispatchBusy=false
-task.spawn(function()
-    while S.alive do
-        task.wait(.25)
-        if S.running and S.dredge and S.treasureDredgeQuestReady
-            and S.treasureCanStart and S.treasureCanStart()
-            and not S.treasureDispatchBusy then
-            local action=tostring(S.traceCurrentAction or "")
-            local mining=action=="COLLECT_TO_CAPACITY"
-                or action=="PAN_INVOKE"
-                or action=="SHAKE_LOOP"
-            -- A confirmed available quest means the old mining trace
-            -- can be stale; it must not block the completed-quest handoff.
-            local boundaryAvailable=S.dredgeServerStatus
-                and questMode(S.dredgeServerStatus)=="available"
-            if not S.treasurePanCycleActive and
-                (not mining or boundaryAvailable) then
-                S.treasureDispatchBusy=true
-                local id=S.token
-                S.diagEvent("TREASURE_DISPATCH",
-                    "Dredge task boundary ready; maps="..#tReadyMaps()..
-                    " threshold="..S.treasureMinMaps..
-                    " action="..action)
-                local ok,result=pcall(S.treasureCycle,id,panTool() or S.panInBackpack())
-                if ok and result==true then
-                    S.treasureDredgeQuestReady=false
-                    S.treasureAwaitingQuestBoundary=false
-                    S.diagEvent("TREASURE_DISPATCH_DONE","Route attempted")
-                elseif not ok then
-                    S.treasureLastError=tostring(result)
-                    S.diagEvent("TREASURE_DISPATCH_ERROR",S.treasureLastError)
-                    tStatus("Treasure dispatcher failed: "..S.treasureLastError)
-                    S.treasureNextTryAt=os.clock()+10
-                end
-                S.treasureDispatchBusy=false
-            end
-        end
-    end
-end)
 
 task.spawn(function()
     while S.alive do
@@ -911,7 +930,7 @@ local function tScan()
     lines[#lines+1]="Dig position saved: "..tostring(S.dig~=nil)
     lines[#lines+1]="Water/pan position saved: "..tostring(S.water~=nil)
     lines[#lines+1]="Selection: shortest estimated travel first (walk/warp)."
-    lines[#lines+1]="Order recalculated after each map; failed maps retry after cooldown."
+    lines[#lines+1]="Order recalculated after each map; blocked maps are skipped for this trip."
     local rp=root()
     if rp and #available>0 then
         lines[#lines+1]=""

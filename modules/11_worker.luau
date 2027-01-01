@@ -116,6 +116,7 @@
                     end
                     S.treasureRequested=false
                 end
+                if trOk and trResult==true then S.simpleFailures=0 end
                 if questBoundaryTreasure and trOk and trResult==true then
                     -- Clear only after Treasure actually attempted a route.
                     -- A cooldown/early return must not lose the handoff.
@@ -193,6 +194,7 @@
             if valid(id) and reason=="TREASURE_REQUESTED" then
                 if S.treasureCycle then
                     local trOk,trErr=pcall(S.treasureCycle,id,r)
+                    if trOk and trErr==true then S.simpleFailures=0 end
                     if not trOk then
                         S.treasureLastError=tostring(trErr)
                         if S.treasureStatus then

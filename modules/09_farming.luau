@@ -363,12 +363,18 @@ end)
             if not valid(id) then return end
             continue
         end
+        if S.dredge and S.treasureDredgeQuestReady
+            and S.treasureCanStart and S.treasureCanStart() then
+            return "TREASURE_REQUESTED"
+        end
         if S.dredge then
             local beforeRevision=S.buildRevision or 0
             local ready=dredgeCycle(id)
             if (S.buildRevision or 0)~=beforeRevision then
                 return "BUILD_SWITCHED"
             end
+            if S.treasureDredgeQuestReady and S.treasureCanStart
+                and S.treasureCanStart() then return "TREASURE_REQUESTED" end
             if not ready then
                 if not valid(id) then return end
                 if not pause(.3,id) then return end
@@ -633,10 +639,10 @@ end)
         if S.presentCycle then S.presentCycle(id) end
         if not valid(id) then return end
         -- Run treasure routing only after the full pan cycle has completed.
-        if S.treasureCycle then
-            local ok,err=pcall(S.treasureCycle,id,r)
-            if not ok then S.diagEvent("TREASURE_HOOK_ERROR",tostring(err)) end
+        if S.treasureCycle and S.treasureCanStart and S.treasureCanStart()
+            and (not S.dredge or S.treasureDredgeQuestReady) then
+            return "TREASURE_REQUESTED"
         end
-        -- Treasure restores the previous farming/Dredge state itself.
+        -- The outer worker runs Treasure, then reacquires live pan/build state.
     end
 end
